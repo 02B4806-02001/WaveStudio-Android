@@ -197,14 +197,18 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     // ===== Public recording controls (used by MainActivity) =====
     fun stopRecording() {
-        if (!_isRecording.value) return
-        Log.i("WaveStudio", "Stop recording")
-        _isRecording.value = false
-        // Avoid blocking UI
-        recordingStopJob?.cancel()
-        recordingStopJob = viewModelScope.launch(Dispatchers.Default) {
-            stopRecordingInternalBlocking()
+        val shouldFinalize = synchronized(recordingLifecycleLock) {
+            if (!_isRecording.value) return
+            Log.i("WaveStudio", "Stop recording")
+            _isRecording.value = false
+            if (recordingFinalizing) {
+                false
+            } else {
+                recordingFinalizing = true
+                true
+            }
         }
+        if (shouldFinalize) launchReservedRecordingFinalization()
     }
 
     // ===== Playback API (used by MainActivity) =====
@@ -394,6 +398,25 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     val highPassCutoff: StateFlow<Float> = _highPassCutoff.asStateFlow()
     private val _highPassStageCutoffs = MutableStateFlow(List(8) { 20f })
     val highPassStageCutoffs: StateFlow<List<Float>> = _highPassStageCutoffs.asStateFlow()
+
+    // Stable inverse filters used to undo an external HP/LP response.
+    private val _lowPassInverseEnabled = MutableStateFlow(false)
+    val lowPassInverseEnabled: StateFlow<Boolean> = _lowPassInverseEnabled.asStateFlow()
+    private val _lowPassInverseCutoff = MutableStateFlow(30000f)
+    val lowPassInverseCutoff: StateFlow<Float> = _lowPassInverseCutoff.asStateFlow()
+    private val _lowPassInverseStageCutoffs = MutableStateFlow(List(8) { 30000f })
+    val lowPassInverseStageCutoffs: StateFlow<List<Float>> = _lowPassInverseStageCutoffs.asStateFlow()
+    private val _lowPassInverseOrder = MutableStateFlow(1)
+    val lowPassInverseOrder: StateFlow<Int> = _lowPassInverseOrder.asStateFlow()
+
+    private val _highPassInverseEnabled = MutableStateFlow(false)
+    val highPassInverseEnabled: StateFlow<Boolean> = _highPassInverseEnabled.asStateFlow()
+    private val _highPassInverseCutoff = MutableStateFlow(20f)
+    val highPassInverseCutoff: StateFlow<Float> = _highPassInverseCutoff.asStateFlow()
+    private val _highPassInverseStageCutoffs = MutableStateFlow(List(8) { 20f })
+    val highPassInverseStageCutoffs: StateFlow<List<Float>> = _highPassInverseStageCutoffs.asStateFlow()
+    private val _highPassInverseOrder = MutableStateFlow(1)
+    val highPassInverseOrder: StateFlow<Int> = _highPassInverseOrder.asStateFlow()
 
     // Global 1Hz high-pass setting (exposed in settings)
     private val _globalHighPassEnabled = MutableStateFlow(true)
@@ -626,6 +649,22 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         _highPassOrder.value = order.coerceIn(1, 8)
     }
 
+    fun setLowPassInverseOrder(order: Int) {
+        _lowPassInverseOrder.value = order.coerceIn(1, 8)
+    }
+
+    fun setHighPassInverseOrder(order: Int) {
+        _highPassInverseOrder.value = order.coerceIn(1, 8)
+    }
+
+    fun toggleLowPassInverse(enabled: Boolean) {
+        _lowPassInverseEnabled.value = enabled
+    }
+
+    fun toggleHighPassInverse(enabled: Boolean) {
+        _highPassInverseEnabled.value = enabled
+    }
+
     private val _useTestSignal = MutableStateFlow(false)
     val useTestSignal: StateFlow<Boolean> = _useTestSignal.asStateFlow()
 
@@ -797,8 +836,40 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     private var pendingRelativeRecordingPath: String? = null
     private var lastRecordingUsedAbsoluteCustomPath: Boolean = false
 
+    // Serializes capture writes, encoder teardown, and the next recording start.
+    private val recordingLifecycleLock = Any()
+    @Volatile
+    private var recordingFinalizing = false
+
     // stopRecording 时的后台收尾任务，避免 UI 卡死
+    @Volatile
     private var recordingStopJob: Job? = null
+
+    private fun launchReservedRecordingFinalization() {
+        recordingStopJob = viewModelScope.launch(Dispatchers.Default) {
+            try {
+                stopRecordingInternalBlocking()
+            } finally {
+                synchronized(recordingLifecycleLock) {
+                    recordingFinalizing = false
+                }
+                recordingStopJob = null
+            }
+        }
+    }
+
+    private fun requestRecordingFinalization(markRecordingStopped: Boolean = false) {
+        val shouldFinalize = synchronized(recordingLifecycleLock) {
+            if (markRecordingStopped) _isRecording.value = false
+            if (recordingFinalizing) {
+                false
+            } else {
+                recordingFinalizing = true
+                true
+            }
+        }
+        if (shouldFinalize) launchReservedRecordingFinalization()
+    }
 
     private var monitorTrack: AudioTrack? = null
 
@@ -832,15 +903,20 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateLowPassSlider(value: Float) {
-        _lowPassCutoff.value = value
+        val cutoff = safeLowPassCutoffHz(value, 600f)
+        _lowPassCutoff.value = cutoff
         _lowPassStageCutoffs.update { cutoffs ->
-            cutoffs.toMutableList().also { it[0] = value }
+            cutoffs.toMutableList().also { it[0] = cutoff }
         }
     }
 
     fun updateLowPassStageCutoff(stageIndex: Int, value: Float) {
         if (stageIndex !in 0 until 8) return
-        val cutoff = value.coerceIn(600f, 30001f)
+        val cutoff = if (stageIndex == 0) {
+            safeLowPassCutoffHz(value, 600f)
+        } else {
+            value.coerceIn(600f, 30001f)
+        }
         _lowPassStageCutoffs.update { cutoffs ->
             cutoffs.toMutableList().also { it[stageIndex] = cutoff }
         }
@@ -865,6 +941,28 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             cutoffs.toMutableList().also { it[stageIndex] = cutoff }
         }
         if (stageIndex == 0) _highPassCutoff.value = cutoff
+    }
+
+    fun updateLowPassInverseCutoff(stageIndex: Int, value: Float) {
+        if (stageIndex !in 0 until 8) return
+        val cutoff = if (stageIndex == 0) {
+            safeLowPassCutoffHz(value, 100f)
+        } else {
+            value.coerceIn(100f, 30000f)
+        }
+        _lowPassInverseStageCutoffs.update { cutoffs ->
+            cutoffs.toMutableList().also { it[stageIndex] = cutoff }
+        }
+        if (stageIndex == 0) _lowPassInverseCutoff.value = cutoff
+    }
+
+    fun updateHighPassInverseCutoff(stageIndex: Int, value: Float) {
+        if (stageIndex !in 0 until 8) return
+        val cutoff = value.coerceIn(20f, 10000f)
+        _highPassInverseStageCutoffs.update { cutoffs ->
+            cutoffs.toMutableList().also { it[stageIndex] = cutoff }
+        }
+        if (stageIndex == 0) _highPassInverseCutoff.value = cutoff
     }
 
     fun updateTimeSlider(value: Float) {
@@ -897,8 +995,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         if (next) {
             // 切到测试波形：停止采集/监听/录音/播放，并启动测试协程
             stopPlayback()
-            recordingStopJob?.cancel()
-            recordingStopJob = viewModelScope.launch(Dispatchers.Default) { stopRecordingInternalBlocking() }
             monitorTrack?.let {
                 try {
                     it.release()
@@ -1325,6 +1421,14 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                             highPassCutoffHz = highPassCutoff.value,
                             highPassOrder = highPassOrder.value,
                             highPassStageCutoffsHz = highPassStageCutoffs.value,
+                            lowPassInverseEnabled = lowPassInverseEnabled.value,
+                            lowPassInverseCutoffHz = lowPassInverseCutoff.value,
+                            lowPassInverseOrder = lowPassInverseOrder.value,
+                            lowPassInverseStageCutoffsHz = lowPassInverseStageCutoffs.value,
+                            highPassInverseEnabled = highPassInverseEnabled.value,
+                            highPassInverseCutoffHz = highPassInverseCutoff.value,
+                            highPassInverseOrder = highPassInverseOrder.value,
+                            highPassInverseStageCutoffsHz = highPassInverseStageCutoffs.value,
                             filterGain = filterGain.value,
                             eqEnabled = eqEnabled.value,
                             eqBands = eqBands.value,
@@ -1349,6 +1453,14 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                         }
                     } catch (_: Throwable) {
                         filteredOutShort = null
+                    }
+
+                    // Route every filtered microphone block into the active recording sink.
+                    // Imported audio has the same handoff in its playback loop below.
+                    if (_isRecording.value && (recordingCodec != null || wavOut != null)) {
+                        filteredOutShort?.let { out ->
+                            writeRecordingPcm(out, read)
+                        }
                     }
 
                     // 监听：尽早写 PCM 到 AudioTrack（减少延迟、避免后面处理阻塞）
@@ -1921,6 +2033,14 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                             highPassCutoffHz = highPassCutoff.value,
                             highPassOrder = highPassOrder.value,
                             highPassStageCutoffsHz = highPassStageCutoffs.value,
+                            lowPassInverseEnabled = lowPassInverseEnabled.value,
+                            lowPassInverseCutoffHz = lowPassInverseCutoff.value,
+                            lowPassInverseOrder = lowPassInverseOrder.value,
+                            lowPassInverseStageCutoffsHz = lowPassInverseStageCutoffs.value,
+                            highPassInverseEnabled = highPassInverseEnabled.value,
+                            highPassInverseCutoffHz = highPassInverseCutoff.value,
+                            highPassInverseOrder = highPassInverseOrder.value,
+                            highPassInverseStageCutoffsHz = highPassInverseStageCutoffs.value,
                             filterGain = filterGain.value,
                             eqEnabled = eqEnabled.value,
                             eqBands = eqBands.value,
@@ -2248,7 +2368,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     fun stopEngine() {
         _isRunning.value = false
-        _isRecording.value = false
         resetTriggerPipeline()
 
         // reset realtime filter states so next start doesn't pop
@@ -2278,10 +2397,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         monitorTrack = null
 
         // stop recording if any (don't block)
-        recordingStopJob?.cancel()
-        recordingStopJob = viewModelScope.launch(Dispatchers.Default) {
-            stopRecordingInternalBlocking()
-        }
+        requestRecordingFinalization(markRecordingStopped = true)
 
         // stop playback
         stopPlayback()
@@ -2310,16 +2426,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         stopPlayback()
-        // Cancel any in-flight stop — but don't rely on viewModelScope (it's cancelled after onCleared returns).
-        recordingStopJob?.cancel()
-        // Use NonCancellable so the cleanup runs even after the owning scope is cancelled.
-        // A brief blocking call here is acceptable: the ViewModel is being destroyed, and
-        // we must finalize the recording file to avoid corruption.
-        kotlinx.coroutines.runBlocking {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Default) {
-                stopRecordingInternalBlocking()
-            }
-        }
         monitorTrack?.let {
             try {
                 it.release()
@@ -2334,6 +2440,14 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         stopVvvfTestJob()
         stopImportedSignalInput()
         stopEngine()
+        // Wait for the already reserved finalizer instead of cancelling it midway. Then run
+        // one idempotent cleanup pass outside viewModelScope before it is cancelled.
+        kotlinx.coroutines.runBlocking {
+            recordingStopJob?.join()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Default) {
+                stopRecordingInternalBlocking()
+            }
+        }
         super.onCleared()
     }
 
@@ -2733,37 +2847,74 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         return "录音 ${maxNum + 1}"
     }
 
+    private fun addCompletedRecording(file: File) {
+        val displayName = nextRecordingDisplayName()
+        val durationSec =
+            ((SystemClock.elapsedRealtime() - recordingStartMs).coerceAtLeast(0L)) / 1000.0
+        val clip = RecordedClip(
+            id = file.nameWithoutExtension + "_" + file.lastModified().toString(),
+            date = System.currentTimeMillis(),
+            duration = durationSec,
+            fileURL = file.absolutePath,
+            customName = displayName,
+        )
+        _allRecordings.update { list -> list + clip }
+        // Persist only after StateFlow has committed the new list.
+        persistRecordingsToPrefs()
+        publishRecordingForVisibility(file)
+    }
+
     fun startRecording(context: Context) {
         if (!_isRunning.value && !_useImportedSignal.value) return
         if (_useTestSignal.value) {
             _engineError.value = "测试模式中无法录音"
             return
         }
-        if (_isRecording.value) return
+        var startFailure: Throwable? = null
+        var cleanupReserved = false
 
-        Log.i("WaveStudio", "Start recording")
-        try {
-            val dir = resolveRecordingDir(context)
-            val fmt = _recordingFormat.value
-            val outFile = File(dir, "rec_${System.currentTimeMillis()}.${fmt.extension}")
-            currentRecordingPath = outFile.absolutePath
-            recordingStartMs = SystemClock.elapsedRealtime()
-            recordingActiveFormat = fmt
+        synchronized(recordingLifecycleLock) {
+            if (_isRecording.value) return
+            if (recordingFinalizing || recordingCodec != null || wavOut != null) {
+                _engineError.value = "上一段录音仍在保存，请稍后再试"
+                return
+            }
 
-            val effectiveSr = sampleRate
-            startFilteredRecording(outFile, fmt, effectiveSr)
-            _isRecording.value = true
-        } catch (t: Throwable) {
+            Log.i("WaveStudio", "Start recording")
+            try {
+                val dir = resolveRecordingDir(context)
+                val fmt = _recordingFormat.value
+                val outFile = File(dir, "rec_${System.currentTimeMillis()}.${fmt.extension}")
+                currentRecordingPath = outFile.absolutePath
+                recordingStartMs = SystemClock.elapsedRealtime()
+                recordingActiveFormat = fmt
+
+                startFilteredRecording(outFile, fmt, sampleRate)
+                _isRecording.value = true
+            } catch (t: Throwable) {
+                startFailure = t
+                _isRecording.value = false
+                recordingFinalizing = true
+                cleanupReserved = true
+            }
+        }
+
+        startFailure?.let { t ->
             _engineError.value = "录音启动失败：${t.message ?: t.javaClass.simpleName}"
-            // Avoid blocking UI, release in background
-            recordingStopJob?.cancel()
-            recordingStopJob = viewModelScope.launch(Dispatchers.Default) { stopRecordingInternalBlocking() }
-            _isRecording.value = false
+        }
+        if (cleanupReserved) {
+            launchReservedRecordingFinalization()
         }
     }
 
     @SuppressLint("SuspiciousIndentation")
     private fun stopRecordingInternalBlocking() {
+        synchronized(recordingLifecycleLock) {
+            stopRecordingSessionLocked()
+        }
+    }
+
+    private fun stopRecordingSessionLocked() {
         // WAV path: finalize header and close.
         val wav = wavOut
         if (wav != null) {
@@ -2786,23 +2937,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     null
                 }
                 if (f != null && f.exists() && f.isFile) {
-                    val displayName = nextRecordingDisplayName()
-                    _allRecordings.update { list ->
-                        val durSec = ((SystemClock.elapsedRealtime() - recordingStartMs).coerceAtLeast(0L)) / 1000.0
-                        val newList = list + RecordedClip(
-                            id = f.nameWithoutExtension + "_" + f.lastModified().toString(),
-                            date = System.currentTimeMillis(),
-                            duration = durSec,
-                            fileURL = f.absolutePath,
-                            customName = displayName
-                        )
-                        try {
-                            persistRecordingsToPrefs()
-                        } catch (_: Throwable) {
-                        }
-                        newList
-                    }
-                    publishRecordingForVisibility(f)
+                    addCompletedRecording(f)
                 }
             }
             return
@@ -2879,23 +3014,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 null
             }
             if (f != null && f.exists() && f.isFile) {
-                val displayName = nextRecordingDisplayName()
-                _allRecordings.update { list ->
-                    val durSec = ((SystemClock.elapsedRealtime() - recordingStartMs).coerceAtLeast(0L)) / 1000.0
-                    val newList = list + RecordedClip(
-                        id = f.nameWithoutExtension + "_" + f.lastModified().toString(),
-                        date = System.currentTimeMillis(),
-                        duration = durSec,
-                        fileURL = f.absolutePath,
-                        customName = displayName
-                    )
-                    try {
-                        persistRecordingsToPrefs()
-                    } catch (_: Throwable) {
-                    }
-                    newList
-                }
-                publishRecordingForVisibility(f)
+                addCompletedRecording(f)
             }
         }
     }
@@ -2978,68 +3097,84 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     /** Feed filtered PCM16 mono into encoder or WAV file. Called from capture coroutine thread. */
     private fun writeRecordingPcm(pcm16: ShortArray, len: Int) {
-        if (!_isRecording.value) return
-
-        // WAV path
-        val wav = wavOut
-        if (wav != null) {
-            val dstRate = min(wavSampleRate, sampleRate)
-            val (pcm, newLen) = downsampleNearest(pcm16, len, sampleRate, dstRate)
-
-            val (bytes, byteCount) = pcm16ToLeBytes(pcm, newLen)
+        val failure = synchronized(recordingLifecycleLock) {
+            if (!_isRecording.value) return
 
             try {
-                wav.write(bytes, 0, byteCount)
-                wavDataBytes += byteCount.toLong()
-            } catch (_: Throwable) {
+                // WAV path
+                val wav = wavOut
+                if (wav != null) {
+                    val dstRate = min(wavSampleRate, sampleRate)
+                    val (pcm, newLen) = downsampleNearest(pcm16, len, sampleRate, dstRate)
+                    val (bytes, byteCount) = pcm16ToLeBytes(pcm, newLen)
+
+                    wav.write(bytes, 0, byteCount)
+                    wavDataBytes += byteCount.toLong()
+                    return@synchronized null
+                }
+
+                val codec = recordingCodec
+                    ?: throw IllegalStateException("录音编码器不可用")
+                val muxer = recordingMuxer
+                    ?: throw IllegalStateException("录音封装器不可用")
+
+                // Resample if target differs.
+                val dstRate = recordingActiveFormat?.let {
+                    when (it) {
+                        RecordingFormat.WAV -> wavSampleRate
+                        else -> sampleRate
+                    }
+                } ?: sampleRate
+                val (pcm, newLen) = downsampleNearest(pcm16, len, sampleRate, dstRate)
+                val (bytes, byteCount) = pcm16ToLeBytes(pcm, newLen)
+
+                var offset = 0
+                var unavailableAttempts = 0
+                while (offset < byteCount) {
+                    val inIndex = codec.dequeueInputBuffer(10_000)
+                    if (inIndex < 0) {
+                        // Make output progress before retrying. Never silently discard the
+                        // remainder of this microphone block just because the codec is busy.
+                        while (drainRecordingEncoderOnce(codec, muxer)) {
+                            // keep draining
+                        }
+                        unavailableAttempts++
+                        if (unavailableAttempts >= 5) {
+                            throw IllegalStateException("AAC 编码器持续无可用输入缓冲")
+                        }
+                        continue
+                    }
+                    unavailableAttempts = 0
+
+                    val inBuf = codec.getInputBuffer(inIndex)
+                        ?: throw IllegalStateException("AAC 编码器输入缓冲不可用")
+                    inBuf.clear()
+
+                    val toWrite = min(inBuf.remaining(), byteCount - offset)
+                    inBuf.put(bytes, offset, toWrite)
+
+                    val frames = toWrite / 2 // mono 16-bit
+                    val ptsUs = recordingPtsUs
+                    val srForPts = dstRate.takeIf { it > 0 } ?: sampleRate
+                    recordingPtsUs += (frames * 1_000_000L) / srForPts
+
+                    codec.queueInputBuffer(inIndex, 0, toWrite, ptsUs, 0)
+                    offset += toWrite
+
+                    while (drainRecordingEncoderOnce(codec, muxer)) {
+                        // keep draining
+                    }
+                }
+                null
+            } catch (t: Throwable) {
+                t
             }
-            return
         }
 
-        val codec = recordingCodec ?: return
-
-        // Resample if target differs
-        val dstRate = recordingActiveFormat?.let {
-            when (it) {
-                RecordingFormat.WAV -> wavSampleRate
-                else -> sampleRate
-            }
-        } ?: sampleRate
-        val (pcm, newLen) = downsampleNearest(pcm16, len, sampleRate, dstRate)
-
-        val (bytes, byteCount) = pcm16ToLeBytes(pcm, newLen)
-
-        var offset = 0
-        while (offset < byteCount) {
-            val inIndex = try {
-                codec.dequeueInputBuffer(0)
-            } catch (_: Throwable) {
-                -1
-            }
-            if (inIndex < 0) break
-
-            val inBuf = codec.getInputBuffer(inIndex) ?: break
-            inBuf.clear()
-
-            val toWrite = min(inBuf.remaining(), byteCount - offset)
-            inBuf.put(bytes, offset, toWrite)
-
-            val frames = toWrite / 2 // mono 16-bit
-            val ptsUs = recordingPtsUs
-            val srForPts = dstRate.takeIf { it > 0 } ?: sampleRate
-            recordingPtsUs += (frames * 1_000_000L) / srForPts
-
-            codec.queueInputBuffer(inIndex, 0, toWrite, ptsUs, 0)
-            offset += toWrite
-
-            // Drain a bit on the same thread to keep encoder from backing up
-            try {
-                while (drainRecordingEncoderOnce(codec, recordingMuxer ?: break)) {
-                    // keep draining
-                }
-            } catch (_: Throwable) {
-                break
-            }
+        if (failure != null) {
+            Log.e("WaveStudio", "Recording write failed", failure)
+            _engineError.value = "录音写入失败：${failure.message ?: failure.javaClass.simpleName}"
+            requestRecordingFinalization(markRecordingStopped = true)
         }
     }
 
@@ -3163,15 +3298,13 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
         val nyquist = (sampleRate / 2f) - 1f
 
-        // RC 等效：频率即截止频率；阶数即级联层数
-        // 每一层都是一个一阶 RC 滤波器
-        if (lowPassEnabled) {
-            val order = _lowPassOrder.value.coerceIn(1, 8)
-            repeat(order) { stage ->
-                val fc = _lowPassStageCutoffs.value
-                    .getOrElse(stage) { lowPassCutoffHz }
+        // Match the realtime path: DC → HP inverse → HP → LP inverse → LP → EQ.
+        if (_highPassInverseEnabled.value) {
+            repeat(_highPassInverseOrder.value.coerceIn(1, 8)) { stage ->
+                val fc = _highPassInverseStageCutoffs.value
+                    .getOrElse(stage) { _highPassInverseCutoff.value }
                     .coerceIn(5f, nyquist)
-                out = firstOrderLowPass(out, sampleRate, fc)
+                out = biquadProcess(out, rtDesignRCHighPassInverse(sampleRate, fc))
             }
         }
 
@@ -3182,6 +3315,26 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     .getOrElse(stage) { highPassCutoffHz }
                     .coerceIn(5f, nyquist)
                 out = firstOrderHighPass(out, sampleRate, fc)
+            }
+        }
+
+        if (_lowPassInverseEnabled.value) {
+            repeat(_lowPassInverseOrder.value.coerceIn(1, 8)) { stage ->
+                val fc = _lowPassInverseStageCutoffs.value
+                    .getOrElse(stage) { _lowPassInverseCutoff.value }
+                    .coerceIn(5f, nyquist)
+                out = biquadProcess(out, rtDesignRCLowPassInverse(sampleRate, fc))
+            }
+        }
+
+        // RC 等效：频率即截止频率；阶数即级联层数
+        if (lowPassEnabled) {
+            val order = _lowPassOrder.value.coerceIn(1, 8)
+            repeat(order) { stage ->
+                val fc = _lowPassStageCutoffs.value
+                    .getOrElse(stage) { lowPassCutoffHz }
+                    .coerceIn(5f, nyquist)
+                out = firstOrderLowPass(out, sampleRate, fc)
             }
         }
 
@@ -3257,6 +3410,24 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             x1 = x0
             y2 = y1
             y1 = y0
+        }
+        return out
+    }
+
+    private fun biquadProcess(input: List<Float>, biquad: RtBiquad): List<Float> {
+        val out = ArrayList<Float>(input.size)
+        var z1 = 0f
+        var z2 = 0f
+        for (x in input) {
+            val yRaw = biquad.b0 * x + z1
+            val y = if (yRaw.isFinite()) yRaw else 0f
+            z1 = biquad.b1 * x - biquad.a1 * y + z2
+            z2 = biquad.b2 * x - biquad.a2 * y
+            if (!z1.isFinite() || !z2.isFinite()) {
+                z1 = 0f
+                z2 = 0f
+            }
+            out.add(y)
         }
         return out
     }
@@ -3503,7 +3674,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         return FilterPreset(
-            schemaVersion = 2,
+            schemaVersion = 3,
             name = name,
             lowPassEnabled = _lowPassEnabled.value,
             lowPassCutoffHz = _lowPassCutoff.value,
@@ -3513,6 +3684,14 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             highPassCutoffHz = _highPassCutoff.value,
             highPassOrder = _highPassOrder.value,
             highPassStageCutoffsHz = _highPassStageCutoffs.value.take(_highPassOrder.value),
+            lowPassInverseEnabled = _lowPassInverseEnabled.value,
+            lowPassInverseCutoffHz = _lowPassInverseCutoff.value,
+            lowPassInverseOrder = _lowPassInverseOrder.value,
+            lowPassInverseStageCutoffsHz = _lowPassInverseStageCutoffs.value.take(_lowPassInverseOrder.value),
+            highPassInverseEnabled = _highPassInverseEnabled.value,
+            highPassInverseCutoffHz = _highPassInverseCutoff.value,
+            highPassInverseOrder = _highPassInverseOrder.value,
+            highPassInverseStageCutoffsHz = _highPassInverseStageCutoffs.value.take(_highPassInverseOrder.value),
             filterGain = _filterGain.value,
             windowMs = _windowMs.value,
             ampScale = _ampScale.value,
@@ -3525,13 +3704,13 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     fun applyPreset(preset: FilterPreset) {
         // clamps to match UI ranges / safety
         _lowPassEnabled.value = preset.lowPassEnabled
-        _lowPassCutoff.value = preset.lowPassCutoffHz.coerceIn(600f, 30001f)
+        _lowPassCutoff.value = safeLowPassCutoffHz(preset.lowPassCutoffHz, 600f)
         _lowPassOrder.value = preset.lowPassOrder.coerceIn(1, 8)
         _lowPassStageCutoffs.value = normalizeStageCutoffs(
             preset.lowPassStageCutoffsHz,
             _lowPassCutoff.value,
             600f,
-            30001f,
+            LOW_PASS_PROCESSING_MAX_HZ,
         )
         _lowPassCutoff.value = _lowPassStageCutoffs.value.first()
 
@@ -3545,6 +3724,28 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             10000f,
         )
         _highPassCutoff.value = _highPassStageCutoffs.value.first()
+
+        _lowPassInverseEnabled.value = preset.lowPassInverseEnabled
+        _lowPassInverseCutoff.value = safeLowPassCutoffHz(preset.lowPassInverseCutoffHz, 100f)
+        _lowPassInverseOrder.value = preset.lowPassInverseOrder.coerceIn(1, 8)
+        _lowPassInverseStageCutoffs.value = normalizeStageCutoffs(
+            preset.lowPassInverseStageCutoffsHz,
+            _lowPassInverseCutoff.value,
+            100f,
+            LOW_PASS_PROCESSING_MAX_HZ,
+        )
+        _lowPassInverseCutoff.value = _lowPassInverseStageCutoffs.value.first()
+
+        _highPassInverseEnabled.value = preset.highPassInverseEnabled
+        _highPassInverseCutoff.value = preset.highPassInverseCutoffHz.coerceIn(20f, 10000f)
+        _highPassInverseOrder.value = preset.highPassInverseOrder.coerceIn(1, 8)
+        _highPassInverseStageCutoffs.value = normalizeStageCutoffs(
+            preset.highPassInverseStageCutoffsHz,
+            _highPassInverseCutoff.value,
+            20f,
+            10000f,
+        )
+        _highPassInverseCutoff.value = _highPassInverseStageCutoffs.value.first()
 
         _filterGain.value = preset.filterGain.coerceIn(0.1f, 100f)
 
@@ -3589,6 +3790,16 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         _highPassStageCutoffs.value = List(8) { 20f }
         _highPassOrder.value = 1
 
+        _lowPassInverseEnabled.value = false
+        _lowPassInverseCutoff.value = 30000f
+        _lowPassInverseStageCutoffs.value = List(8) { 30000f }
+        _lowPassInverseOrder.value = 1
+
+        _highPassInverseEnabled.value = false
+        _highPassInverseCutoff.value = 20f
+        _highPassInverseStageCutoffs.value = List(8) { 20f }
+        _highPassInverseOrder.value = 1
+
         _filterGain.value = 1f
 
         _lastWindowWriteSource.value = "resetDefault"
@@ -3607,7 +3818,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 }
 
 // ===== Lightweight realtime biquad (no boxing/alloc) for monitor+record path =====
-private data class RtBiquad(val b0: Float, val b1: Float, val b2: Float, val a1: Float, val a2: Float)
+internal data class RtBiquad(val b0: Float, val b1: Float, val b2: Float, val a1: Float, val a2: Float)
 
 // RBJ shelf filter's S has a gain-dependent stability limit. Clamp to avoid negative sqrt term.
 private fun safeShelfSlope(rawSlope: Float, gainDb: Float): Float {
@@ -3744,6 +3955,8 @@ private fun rtDesignHighShelf(sampleRate: Int, centerHz: Float, slope: Float, ga
 private class RtBiquadCascade(private var sampleRate: Int) {
     private var lpCoefs: List<RtBiquad> = emptyList()
     private var hpCoefs: List<RtBiquad> = emptyList()
+    private var lpInverseCoefs: List<RtBiquad> = emptyList()
+    private var hpInverseCoefs: List<RtBiquad> = emptyList()
 
     // EQ
     private var eqCoefs: List<RtBiquad> = emptyList()
@@ -3762,6 +3975,10 @@ private class RtBiquadCascade(private var sampleRate: Int) {
     private var lpZ2 = FloatArray(0)
     private var hpZ1 = FloatArray(0)
     private var hpZ2 = FloatArray(0)
+    private var lpInverseZ1 = FloatArray(0)
+    private var lpInverseZ2 = FloatArray(0)
+    private var hpInverseZ1 = FloatArray(0)
+    private var hpInverseZ2 = FloatArray(0)
 
     // EQ states: one pair of z1/z2 per band. Max supported is arbitrary but we use arrays.
     private var eqZ1 = FloatArray(0)
@@ -3773,6 +3990,12 @@ private class RtBiquadCascade(private var sampleRate: Int) {
     private var lastHpCutoffs: List<Float> = emptyList()
     private var lastLpOrder = -1
     private var lastHpOrder = -1
+    private var lastLpInverseCutoffs: List<Float> = emptyList()
+    private var lastHpInverseCutoffs: List<Float> = emptyList()
+    private var lastLpInverseOrder = -1
+    private var lastHpInverseOrder = -1
+    private var lastLpInverseEnabled = false
+    private var lastHpInverseEnabled = false
 
     private var lastEqEnabled = false
     private var lastFilterGain = -1f
@@ -3792,6 +4015,14 @@ private class RtBiquadCascade(private var sampleRate: Int) {
         highPassCutoffHz: Float,
         highPassOrder: Int,
         highPassStageCutoffsHz: List<Float>,
+        lowPassInverseEnabled: Boolean,
+        lowPassInverseCutoffHz: Float,
+        lowPassInverseOrder: Int,
+        lowPassInverseStageCutoffsHz: List<Float>,
+        highPassInverseEnabled: Boolean,
+        highPassInverseCutoffHz: Float,
+        highPassInverseOrder: Int,
+        highPassInverseStageCutoffsHz: List<Float>,
         filterGain: Float,
         eqEnabled: Boolean,
         eqBands: List<AudioEngineViewModel.EqBand>,
@@ -3804,6 +4035,8 @@ private class RtBiquadCascade(private var sampleRate: Int) {
             resetState()
             lastLpCutoffs = emptyList()
             lastHpCutoffs = emptyList()
+            lastLpInverseCutoffs = emptyList()
+            lastHpInverseCutoffs = emptyList()
             lastFilterGain = -1f
             lastEqBands = null
             eqChanged = true
@@ -3866,6 +4099,60 @@ private class RtBiquadCascade(private var sampleRate: Int) {
             lastHpOrder = highPassOrder
         }
 
+        val lpInverseOrder = lowPassInverseOrder.coerceIn(1, 8)
+        val effectiveLpInverseCutoffs = List(lpInverseOrder) { stage ->
+            lowPassInverseStageCutoffsHz.getOrElse(stage) { lowPassInverseCutoffHz }
+                .coerceIn(5f, sampleRate / 2f - 1f)
+        }
+        if (lowPassInverseEnabled != lastLpInverseEnabled ||
+            (lowPassInverseEnabled && (
+                effectiveLpInverseCutoffs != lastLpInverseCutoffs ||
+                    lowPassInverseOrder != lastLpInverseOrder
+                ))
+        ) {
+            if (lowPassInverseEnabled) {
+                lpInverseCoefs = effectiveLpInverseCutoffs.map { cutoff ->
+                    rtDesignRCLowPassInverse(sampleRate, cutoff)
+                }
+                if (lpInverseZ1.size < lpInverseOrder) {
+                    lpInverseZ1 = FloatArray(lpInverseOrder)
+                    lpInverseZ2 = FloatArray(lpInverseOrder)
+                }
+            } else {
+                lpInverseCoefs = emptyList()
+            }
+            lastLpInverseEnabled = lowPassInverseEnabled
+            lastLpInverseCutoffs = effectiveLpInverseCutoffs
+            lastLpInverseOrder = lowPassInverseOrder
+        }
+
+        val hpInverseOrder = highPassInverseOrder.coerceIn(1, 8)
+        val effectiveHpInverseCutoffs = List(hpInverseOrder) { stage ->
+            highPassInverseStageCutoffsHz.getOrElse(stage) { highPassInverseCutoffHz }
+                .coerceIn(5f, sampleRate / 2f - 1f)
+        }
+        if (highPassInverseEnabled != lastHpInverseEnabled ||
+            (highPassInverseEnabled && (
+                effectiveHpInverseCutoffs != lastHpInverseCutoffs ||
+                    highPassInverseOrder != lastHpInverseOrder
+                ))
+        ) {
+            if (highPassInverseEnabled) {
+                hpInverseCoefs = effectiveHpInverseCutoffs.map { cutoff ->
+                    rtDesignRCHighPassInverse(sampleRate, cutoff)
+                }
+                if (hpInverseZ1.size < hpInverseOrder) {
+                    hpInverseZ1 = FloatArray(hpInverseOrder)
+                    hpInverseZ2 = FloatArray(hpInverseOrder)
+                }
+            } else {
+                hpInverseCoefs = emptyList()
+            }
+            lastHpInverseEnabled = highPassInverseEnabled
+            lastHpInverseCutoffs = effectiveHpInverseCutoffs
+            lastHpInverseOrder = highPassInverseOrder
+        }
+
         this.filterGain = filterGain
 
         // Recompute EQ coefficients if needed
@@ -3902,10 +4189,40 @@ private class RtBiquadCascade(private var sampleRate: Int) {
     fun resetState() {
         lpZ1.fill(0f); lpZ2.fill(0f)
         hpZ1.fill(0f); hpZ2.fill(0f)
+        lpInverseZ1.fill(0f); lpInverseZ2.fill(0f)
+        hpInverseZ1.fill(0f); hpInverseZ2.fill(0f)
         eqZ1.fill(0f)
         eqZ2.fill(0f)
         globalHpZ1 = 0f
         globalHpZ2 = 0f
+    }
+
+    private fun processStages(
+        output: FloatArray,
+        n: Int,
+        coefs: List<RtBiquad>,
+        statesZ1: FloatArray,
+        statesZ2: FloatArray,
+    ) {
+        for (stage in coefs.indices) {
+            val c = coefs[stage]
+            var z1 = statesZ1[stage]
+            var z2 = statesZ2[stage]
+            for (i in 0 until n) {
+                val x = output[i]
+                val yRaw = c.b0 * x + z1
+                val y = if (yRaw.isFinite()) yRaw else 0f
+                z1 = c.b1 * x - c.a1 * y + z2
+                z2 = c.b2 * x - c.a2 * y
+                if (!z1.isFinite() || !z2.isFinite()) {
+                    z1 = 0f
+                    z2 = 0f
+                }
+                output[i] = y
+            }
+            statesZ1[stage] = z1
+            statesZ2[stage] = z2
+        }
     }
 
     fun process(input: FloatArray, output: FloatArray, n: Int) {
@@ -3936,6 +4253,9 @@ private class RtBiquadCascade(private var sampleRate: Int) {
             globalHpZ2 = z2
         }
 
+        // DC → HP inverse → HP → LP inverse → LP → EQ, matching the iOS project.
+        processStages(output, n, hpInverseCoefs, hpInverseZ1, hpInverseZ2)
+
         // High Pass
         val hp = hpCoefs
         for (stage in hp.indices) {
@@ -3957,6 +4277,8 @@ private class RtBiquadCascade(private var sampleRate: Int) {
             hpZ1[stage] = z1
             hpZ2[stage] = z2
         }
+
+        processStages(output, n, lpInverseCoefs, lpInverseZ1, lpInverseZ2)
 
         // Low Pass
         val lp = lpCoefs
@@ -4014,7 +4336,7 @@ private class RtBiquadCascade(private var sampleRate: Int) {
 }
 
 
-private fun rtDesignRCLowPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
+internal fun rtDesignRCLowPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
     // Pre-warped Tustin transform.  Unlike the previous Backward Euler
     // approximation, a single stage is exactly -3 dB at cutoffHz.
     val k = tustinRcK(sampleRate, cutoffHz)
@@ -4028,7 +4350,7 @@ private fun rtDesignRCLowPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
     )
 }
 
-private fun rtDesignRCHighPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
+internal fun rtDesignRCHighPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
     // Pre-warped Tustin transform.  A single stage is exactly -3 dB at
     // cutoffHz and retains unity gain at Nyquist.
     val k = tustinRcK(sampleRate, cutoffHz)
@@ -4039,6 +4361,41 @@ private fun rtDesignRCHighPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
         b2 = 0f,
         a1 = (k - 1f) / denominator,
         a2 = 0f
+    )
+}
+
+internal const val LOW_PASS_PROCESSING_MAX_HZ = 50_000f
+
+internal fun safeLowPassCutoffHz(value: Float, minimumHz: Float): Float =
+    value.coerceIn(minimumHz, LOW_PASS_PROCESSING_MAX_HZ)
+
+private const val RC_INVERSE_POLE_RADIUS = 0.9999f
+
+internal fun rtDesignRCLowPassInverse(sampleRate: Int, cutoffHz: Float): RtBiquad {
+    val k = tustinRcK(sampleRate, cutoffHz)
+    val a1 = (k - 1f) / (1f + k)
+    val radius = RC_INVERSE_POLE_RADIUS
+    val scale = (1f + radius) / (1f + a1)
+    return RtBiquad(
+        b0 = scale,
+        b1 = a1 * scale,
+        b2 = 0f,
+        a1 = radius,
+        a2 = 0f,
+    )
+}
+
+internal fun rtDesignRCHighPassInverse(sampleRate: Int, cutoffHz: Float): RtBiquad {
+    val k = tustinRcK(sampleRate, cutoffHz)
+    val a1 = (k - 1f) / (1f + k)
+    val radius = RC_INVERSE_POLE_RADIUS
+    val scale = (1f + radius) / (1f - a1)
+    return RtBiquad(
+        b0 = scale,
+        b1 = a1 * scale,
+        b2 = 0f,
+        a1 = -radius,
+        a2 = 0f,
     )
 }
 

@@ -3,16 +3,19 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0182">
+        <item>新增低通和高通反向滤波，支持补偿外部滤波衰减</item>
+        <item>优化 Trigger 状态同步与波形稳定性</item>
+        <item>优化滤波器调节与音频处理流程</item>
+    </string-array>
     <string-array name="about_changelog_v0181">
-        <item>优化 Trigger 的高低频路径分流，低基频继续使用辅助周期估计和全局相位预测</item>
-        <item>高基频恢复 CorrScope 风格的波形相关匹配，提升谐波丰富信号的稳定性</item>
-        <item>修复高基频被误判为低频子谐波，以及频率升高后低频辅助未及时退出的问题</item>
+        <item>优化 Trigger 高低频路径，提升复杂波形稳定性</item>
+        <item>修复高基频误判与低频辅助退出延迟</item>
     </string-array>
     <string-array name="about_changelog_v0180">
-        <item>低通和高通滤波器支持多级级联，并可分别调整每一级的截止频率</item>
-        <item>高通截止频率范围调整为 20–10000 Hz，默认值调整为 20 Hz</item>
-        <item>优化低基频 Trigger，新增低频辅助周期估计和全局相位预测，增强弱基波与强谐波场景下的稳定性</item>
-        <item>简化 Trigger 配置，移除源模式选择和信号调节选项</item>
+        <item>低通和高通支持多级独立截止频率</item>
+        <item>高通范围调整为 20–10000 Hz，默认 20 Hz</item>
+        <item>优化低频 Trigger 并简化配置</item>
     </string-array>
     <string-array name="about_changelog_v0170">
         <item>重构关于菜单</item>

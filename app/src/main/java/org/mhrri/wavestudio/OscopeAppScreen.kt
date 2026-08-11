@@ -556,6 +556,14 @@ fun OscopeApp(
     val highPassEnabled by audioViewModel.highPassEnabled.collectAsStateWithLifecycle()
     val highPassCutoff by audioViewModel.highPassCutoff.collectAsStateWithLifecycle()
     val highPassStageCutoffs by audioViewModel.highPassStageCutoffs.collectAsStateWithLifecycle()
+    val lowPassInverseEnabled by audioViewModel.lowPassInverseEnabled.collectAsStateWithLifecycle()
+    val lowPassInverseCutoff by audioViewModel.lowPassInverseCutoff.collectAsStateWithLifecycle()
+    val lowPassInverseStageCutoffs by audioViewModel.lowPassInverseStageCutoffs.collectAsStateWithLifecycle()
+    val lowPassInverseOrder by audioViewModel.lowPassInverseOrder.collectAsStateWithLifecycle()
+    val highPassInverseEnabled by audioViewModel.highPassInverseEnabled.collectAsStateWithLifecycle()
+    val highPassInverseCutoff by audioViewModel.highPassInverseCutoff.collectAsStateWithLifecycle()
+    val highPassInverseStageCutoffs by audioViewModel.highPassInverseStageCutoffs.collectAsStateWithLifecycle()
+    val highPassInverseOrder by audioViewModel.highPassInverseOrder.collectAsStateWithLifecycle()
     val globalHighPassEnabled by audioViewModel.globalHighPassEnabled.collectAsStateWithLifecycle()
     val globalHighPassCutoff by audioViewModel.globalHighPassCutoff.collectAsStateWithLifecycle()
 
@@ -1418,6 +1426,14 @@ fun OscopeApp(
                 highPassStageCutoffs = highPassStageCutoffs,
                 lowPassOrder = lowPassOrder,
                 highPassOrder = highPassOrder,
+                lowPassInverseEnabled = lowPassInverseEnabled,
+                lowPassInverseCutoff = lowPassInverseCutoff,
+                lowPassInverseStageCutoffs = lowPassInverseStageCutoffs,
+                lowPassInverseOrder = lowPassInverseOrder,
+                highPassInverseEnabled = highPassInverseEnabled,
+                highPassInverseCutoff = highPassInverseCutoff,
+                highPassInverseStageCutoffs = highPassInverseStageCutoffs,
+                highPassInverseOrder = highPassInverseOrder,
                 windowMs = windowMs,
                 filterGain = filterGain,
                 eqEnabled = eqEnabled,
@@ -1472,6 +1488,16 @@ fun OscopeApp(
                 },
                 onSetHighPassStageCutoff = { stage, cutoff ->
                     audioViewModel.updateHighPassStageCutoff(stage, cutoff)
+                },
+                onToggleLowPassInverse = { audioViewModel.toggleLowPassInverse(it) },
+                onToggleHighPassInverse = { audioViewModel.toggleHighPassInverse(it) },
+                onSetLowPassInverseOrder = { audioViewModel.setLowPassInverseOrder(it) },
+                onSetHighPassInverseOrder = { audioViewModel.setHighPassInverseOrder(it) },
+                onSetLowPassInverseCutoff = { stage, cutoff ->
+                    audioViewModel.updateLowPassInverseCutoff(stage, cutoff)
+                },
+                onSetHighPassInverseCutoff = { stage, cutoff ->
+                    audioViewModel.updateHighPassInverseCutoff(stage, cutoff)
                 },
                 onUpdateFilterGain = { audioViewModel.updateFilterGain(it) },
                 onUpdateTimeSlider = { audioViewModel.updateTimeSlider(it) },

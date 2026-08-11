@@ -3,6 +3,7 @@ package org.mhrri.wavestudio
 import android.annotation.SuppressLint
 import android.util.Log
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -548,15 +549,20 @@ fun InfoIconButton(title: String, message: String) {
     Box {
         Text(
             text = "i",
-            color = Color.White,
-            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.primary,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFF6A5ACD))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.11f))
+                .border(
+                    0.8.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                    RoundedCornerShape(999.dp),
+                )
                 .clickable { expanded = true }
-                .padding(horizontal = 7.dp, vertical = 2.dp)
+                .padding(horizontal = 5.dp, vertical = 1.dp)
         )
 
         DropdownMenu(
@@ -591,6 +597,8 @@ fun LowHighPassRow(
         valueRange = 0f..1f,
         steps = 220,
         accentColor = MaterialTheme.colorScheme.primary,
+        showContainer = false,
+        compact = true,
         modifier = Modifier.fillMaxWidth()
     )
 }
@@ -600,6 +608,7 @@ fun FilterOrderSelector(
     order: Int,
     orderOptions: List<Int>,
     onOrderChange: (Int) -> Unit,
+    compact: Boolean = false,
 ) {
     var orderMenu by remember { mutableStateOf(false) }
     val currentLanguage = androidx.compose.ui.platform.LocalConfiguration.current.locales.get(0)?.language ?: ""
@@ -619,7 +628,8 @@ fun FilterOrderSelector(
 
             TextButton(
                 onClick = { orderMenu = true },
-                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                modifier = if (compact) Modifier.height(28.dp) else Modifier,
             ) {
                 val orderLabel = if (useEnglishOrdinal) {
                     stringResource(R.string.filter_order_ordinal_format, toEnglishOrdinal(order))
@@ -680,6 +690,14 @@ fun EqPanel(
     highPassCutoff: Float,
     highPassStageCutoffs: List<Float>,
     highPassOrder: Int,
+    lowPassInverseEnabled: Boolean,
+    lowPassInverseCutoff: Float,
+    lowPassInverseStageCutoffs: List<Float>,
+    lowPassInverseOrder: Int,
+    highPassInverseEnabled: Boolean,
+    highPassInverseCutoff: Float,
+    highPassInverseStageCutoffs: List<Float>,
+    highPassInverseOrder: Int,
     sampleRate: Int,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -760,6 +778,14 @@ fun EqPanel(
             highPassCutoff = highPassCutoff,
             highPassStageCutoffs = highPassStageCutoffs,
             highPassOrder = highPassOrder,
+            lowPassInverseEnabled = lowPassInverseEnabled,
+            lowPassInverseCutoff = lowPassInverseCutoff,
+            lowPassInverseStageCutoffs = lowPassInverseStageCutoffs,
+            lowPassInverseOrder = lowPassInverseOrder,
+            highPassInverseEnabled = highPassInverseEnabled,
+            highPassInverseCutoff = highPassInverseCutoff,
+            highPassInverseStageCutoffs = highPassInverseStageCutoffs,
+            highPassInverseOrder = highPassInverseOrder,
             filterGain = filterGain,
             sampleRate = sampleRate,
             draggable = draggable,
@@ -1037,6 +1063,14 @@ fun EqResponseGraph(
     highPassCutoff: Float,
     highPassStageCutoffs: List<Float>,
     highPassOrder: Int,
+    lowPassInverseEnabled: Boolean,
+    lowPassInverseCutoff: Float,
+    lowPassInverseStageCutoffs: List<Float>,
+    lowPassInverseOrder: Int,
+    highPassInverseEnabled: Boolean,
+    highPassInverseCutoff: Float,
+    highPassInverseStageCutoffs: List<Float>,
+    highPassInverseOrder: Int,
     filterGain: Float,
     sampleRate: Int,
     draggable: Boolean = false,
@@ -1177,6 +1211,14 @@ fun EqResponseGraph(
             highPassCutoff = highPassCutoff,
             highPassStageCutoffs = highPassStageCutoffs,
             highPassOrder = highPassOrder,
+            lowPassInverseEnabled = lowPassInverseEnabled,
+            lowPassInverseCutoff = lowPassInverseCutoff,
+            lowPassInverseStageCutoffs = lowPassInverseStageCutoffs,
+            lowPassInverseOrder = lowPassInverseOrder,
+            highPassInverseEnabled = highPassInverseEnabled,
+            highPassInverseCutoff = highPassInverseCutoff,
+            highPassInverseStageCutoffs = highPassInverseStageCutoffs,
+            highPassInverseOrder = highPassInverseOrder,
             filterGain = filterGain,
             sampleRate = sampleRate,
         )

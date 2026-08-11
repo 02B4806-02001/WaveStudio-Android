@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,8 +46,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -129,9 +132,15 @@ fun OscopeSlider(
     steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null,
     accentColor: Color = IOSBlue,
+    offState: Boolean = false,
+    offLabel: String? = null,
+    showContainer: Boolean = true,
+    compact: Boolean = false,
+    dragFractionTransform: ((Float) -> Float)? = null,
 ) {
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
+    val currentDragFractionTransform by rememberUpdatedState(dragFractionTransform)
 
     val rangeStart = valueRange.start
     val rangeEnd = valueRange.endInclusive
@@ -167,6 +176,9 @@ fun OscopeSlider(
         return (rangeStart + snapped * rangeSpan).coerceIn(rangeStart, rangeEnd)
     }
 
+    fun transformDragFraction(raw: Float): Float =
+        snapFraction(currentDragFractionTransform?.invoke(raw)?.coerceIn(0f, 1f) ?: raw)
+
     fun positionToFraction(x: Float): Float {
         val contentX = x - horizontalContentPaddingPx
         val width = dragWidthPx()
@@ -174,9 +186,9 @@ fun OscopeSlider(
     }
 
     fun emitFraction(fraction: Float) {
-        val snapped = snapFraction(fraction)
-        pendingFraction = snapped
-        currentOnValueChange(fractionToValue(snapped))
+        val transformed = transformDragFraction(fraction)
+        pendingFraction = transformed
+        currentOnValueChange(fractionToValue(transformed))
     }
 
     LaunchedEffect(normalizedValue, pendingFraction, isDragging, isPressed, steps) {
@@ -188,7 +200,7 @@ fun OscopeSlider(
     }
 
     val localFraction = when {
-        !dragFraction.isNaN() -> dragFraction
+        !dragFraction.isNaN() -> transformDragFraction(dragFraction)
         !pendingFraction.isNaN() -> pendingFraction
         else -> normalizedValue
     }
@@ -252,17 +264,28 @@ fun OscopeSlider(
         emitFraction(next)
     }
 
-    val activeTrackColor = OscopeSliderDefaults.activeTrackColor(accentColor, enabled)
-    val inactiveTrackColor = OscopeSliderDefaults.inactiveTrackColor(enabled)
-    val thumbColor = OscopeSliderDefaults.thumbColor(enabled)
-    val thumbBorderColor = OscopeSliderDefaults.thumbBorderColor(accentColor, enabled)
+    val offTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
+    val activeTrackColor = if (offState) offTrackColor else OscopeSliderDefaults.activeTrackColor(accentColor, enabled)
+    val inactiveTrackColor = if (offState) offTrackColor else OscopeSliderDefaults.inactiveTrackColor(enabled)
+    val thumbColor = if (offState) Color(0xFFB8BBC3) else OscopeSliderDefaults.thumbColor(enabled)
+    val thumbBorderColor = if (offState) Color(0xFF979CA6) else OscopeSliderDefaults.thumbBorderColor(accentColor, enabled)
 
     Box(
         modifier = modifier
-            .defaultMinSize(minHeight = OscopeTouchHeight)
-            .clip(OscopeSliderShape)
-            .background(OscopeSliderDefaults.containerColor(accentColor, enabled))
-            .border(1.dp, OscopeSliderDefaults.borderColor(accentColor, enabled), OscopeSliderShape)
+            .then(
+                if (compact) Modifier.height(36.dp)
+                else Modifier.defaultMinSize(minHeight = OscopeTouchHeight)
+            )
+            .then(
+                if (showContainer) {
+                    Modifier
+                        .clip(OscopeSliderShape)
+                        .background(OscopeSliderDefaults.containerColor(accentColor, enabled))
+                        .border(1.dp, OscopeSliderDefaults.borderColor(accentColor, enabled), OscopeSliderShape)
+                } else {
+                    Modifier
+                }
+            )
             .onSizeChanged { layoutWidthPx = it.width.toFloat() }
             .progressSemantics(clampedValue, valueRange, steps)
             .pointerInput(enabled, layoutWidthPx, steps, rangeStart, rangeEnd) {
@@ -342,32 +365,43 @@ fun OscopeSlider(
                 .background(thumbColor, OscopeThumbShape)
                 .border(0.8.dp, thumbBorderColor, OscopeThumbShape)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(OscopeThumbShape)
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = glassOverlayAlpha),
-                                Color.White.copy(alpha = glassOverlayAlpha * 0.55f),
-                                accentColor.copy(alpha = if (enabled) 0.08f else 0.03f),
-                            ),
-                            start = Offset(0f, 0f),
-                            end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+            if (offState) {
+                Text(
+                    text = offLabel.orEmpty(),
+                    color = Color(0xFF353941),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.align(Alignment.Center),
+                    maxLines = 1,
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(OscopeThumbShape)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = glassOverlayAlpha),
+                                    Color.White.copy(alpha = glassOverlayAlpha * 0.55f),
+                                    accentColor.copy(alpha = if (enabled) 0.08f else 0.03f),
+                                ),
+                                start = Offset(0f, 0f),
+                                end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
+                            )
                         )
-                    )
-            )
+                )
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 2.dp, start = 4.dp, end = 4.dp)
-                    .fillMaxWidth(0.88f)
-                    .height(9.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = specularAlpha))
-            )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp, start = 4.dp, end = 4.dp)
+                        .fillMaxWidth(0.88f)
+                        .height(9.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = specularAlpha))
+                )
+            }
         }
     }
 }

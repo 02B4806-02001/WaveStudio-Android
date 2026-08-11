@@ -87,6 +87,7 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.round
+import kotlin.math.sqrt
 
 internal data class PortraitSettingsState(
     val isRunning: Boolean,
@@ -110,6 +111,14 @@ internal data class PortraitSettingsState(
     val highPassStageCutoffs: List<Float>,
     val lowPassOrder: Int,
     val highPassOrder: Int,
+    val lowPassInverseEnabled: Boolean,
+    val lowPassInverseCutoff: Float,
+    val lowPassInverseStageCutoffs: List<Float>,
+    val lowPassInverseOrder: Int,
+    val highPassInverseEnabled: Boolean,
+    val highPassInverseCutoff: Float,
+    val highPassInverseStageCutoffs: List<Float>,
+    val highPassInverseOrder: Int,
     val windowMs: Float,
     val filterGain: Float,
     val eqEnabled: Boolean,
@@ -131,6 +140,12 @@ internal data class PortraitSettingsActions(
     val onSetHighPassOrder: (Int) -> Unit,
     val onSetLowPassStageCutoff: (Int, Float) -> Unit,
     val onSetHighPassStageCutoff: (Int, Float) -> Unit,
+    val onToggleLowPassInverse: (Boolean) -> Unit,
+    val onToggleHighPassInverse: (Boolean) -> Unit,
+    val onSetLowPassInverseOrder: (Int) -> Unit,
+    val onSetHighPassInverseOrder: (Int) -> Unit,
+    val onSetLowPassInverseCutoff: (Int, Float) -> Unit,
+    val onSetHighPassInverseCutoff: (Int, Float) -> Unit,
     val onUpdateFilterGain: (Float) -> Unit,
     val onUpdateTimeSlider: (Float) -> Unit,
     val onSetEqEnabled: (Boolean) -> Unit,
@@ -270,7 +285,76 @@ private fun snapHighPassHz(hz: Float): Float {
     return (round(v / step) * step).coerceIn(20f, 10000f)
 }
 
+private fun cutoffStepLowPassInverse(hz: Float): Float {
+    val v = hz.coerceAtLeast(0f)
+    return when {
+        v < 500f -> 10f
+        v < 1000f -> 20f
+        v < 2000f -> 50f
+        v < 5000f -> 100f
+        v < 10000f -> 200f
+        else -> 500f
+    }
+}
+
+private fun snapLowPassInverseHz(hz: Float): Float {
+    val v = hz.coerceIn(100f, 30000f)
+    val step = cutoffStepLowPassInverse(v)
+    return (round(v / step) * step).coerceIn(100f, 30000f)
+}
+
+private const val LOW_PASS_INFINITY_KNEE = 0.84f
+private const val LOW_PASS_INFINITY_BASE_HZ = 30_000f
+private const val LOW_PASS_INFINITY_MAX_HZ = 50_000f
+
+internal fun lowPassInfinitySliderToHz(
+    slider: Float,
+    minimumHz: Float,
+    baseToHz: (Float) -> Float,
+): Float {
+    val p = slider.coerceIn(0f, 1f)
+    if (p <= LOW_PASS_INFINITY_KNEE) {
+        return baseToHz(p / LOW_PASS_INFINITY_KNEE)
+    }
+    val t = ((p - LOW_PASS_INFINITY_KNEE) / (1f - LOW_PASS_INFINITY_KNEE)).coerceIn(0f, 1f)
+    val accelerated = t * t
+    val ratio = LOW_PASS_INFINITY_MAX_HZ / LOW_PASS_INFINITY_BASE_HZ
+    return (
+        LOW_PASS_INFINITY_BASE_HZ *
+            exp(ln(ratio) * accelerated)
+        ).coerceIn(minimumHz, LOW_PASS_INFINITY_MAX_HZ)
+}
+
+internal fun lowPassHzToInfinitySlider(
+    hz: Float,
+    baseFromHz: (Float) -> Float,
+): Float {
+    val value = hz.coerceIn(0f, LOW_PASS_INFINITY_MAX_HZ)
+    if (value <= LOW_PASS_INFINITY_BASE_HZ) {
+        return baseFromHz(value) * LOW_PASS_INFINITY_KNEE
+    }
+    val ratio = LOW_PASS_INFINITY_MAX_HZ / LOW_PASS_INFINITY_BASE_HZ
+    val logPosition = (ln(value / LOW_PASS_INFINITY_BASE_HZ) / ln(ratio)).coerceIn(0f, 1f)
+    return LOW_PASS_INFINITY_KNEE + sqrt(logPosition) * (1f - LOW_PASS_INFINITY_KNEE)
+}
+
+private fun snapExtendedLowPassHz(hz: Float, minimumHz: Float): Float {
+    val value = hz.coerceIn(minimumHz, LOW_PASS_INFINITY_MAX_HZ)
+    if (value <= LOW_PASS_INFINITY_BASE_HZ) {
+        return if (minimumHz >= 600f) snapLowPassHz(value) else snapLowPassInverseHz(value)
+    }
+    val step = 1_000f
+    return (round(value / step) * step).coerceIn(minimumHz, LOW_PASS_INFINITY_MAX_HZ)
+}
+
+private fun formatExtendedLowPassHz(hz: Float, minimumHz: Float): String =
+    snapExtendedLowPassHz(hz, minimumHz).toLong().toString()
+
+private fun snapHighPassInverseHz(hz: Float): Float = snapHighPassHz(hz)
+
 private fun formatLowPassHz(hz: Float): String = snapLowPassHz(hz).toInt().toString()
+private fun formatLowPassInverseHz(hz: Float): String = snapLowPassInverseHz(hz).toInt().toString()
+private fun formatHighPassInverseHz(hz: Float): String = formatHighPassHz(hz)
 
 private fun formatHighPassHz(hz: Float): String {
     val v = snapHighPassHz(hz)
@@ -289,6 +373,7 @@ private fun dbToGain(db: Float): Float {
 @Composable
 private fun FilterStageCutoffControl(
     stageIndex: Int,
+    filterNameRes: Int,
     cutoffHz: Float,
     toSlider: (Float) -> Float,
     fromSlider: (Float) -> Float,
@@ -310,12 +395,17 @@ private fun FilterStageCutoffControl(
     ) {
         ClickToEditNumberText(
             text = stringResource(
-                R.string.filter_stage_cutoff_value,
+                R.string.filter_stage_named_cutoff_value,
+                stringResource(filterNameRes),
                 stageIndex + 1,
                 format(displayedHz),
             ),
             initialText = format(cutoffHz),
-            title = stringResource(R.string.filter_stage_cutoff_set_title, stageIndex + 1),
+            title = stringResource(
+                R.string.filter_stage_named_cutoff_set_title,
+                stringResource(filterNameRes),
+                stageIndex + 1,
+            ),
             unit = "Hz",
             parseAndClamp = { text ->
                 text.trim().replace(",", ".").toFloatOrNull()?.let(snap)
@@ -346,6 +436,275 @@ private fun FilterStageCutoffControl(
     }
 }
 
+internal enum class FilterOffEdge { START, END }
+
+private const val FILTER_ENDPOINT_ACTIVE_START = 0.10f
+private const val FILTER_ENDPOINT_DETENT = 0.03f
+
+internal fun filterEndpointDetentFraction(
+    rawFraction: Float,
+    offEdge: FilterOffEdge,
+    isOff: Boolean,
+    detentFraction: Float = FILTER_ENDPOINT_DETENT,
+): Float {
+    val raw = rawFraction.coerceIn(0f, 1f)
+    val detent = detentFraction.coerceIn(0.02f, 0.09f)
+    return when (offEdge) {
+        FilterOffEdge.START -> when {
+            isOff && raw < FILTER_ENDPOINT_ACTIVE_START -> 0f
+            raw <= detent -> 0f
+            raw < FILTER_ENDPOINT_ACTIVE_START -> FILTER_ENDPOINT_ACTIVE_START
+            else -> raw
+        }
+        FilterOffEdge.END -> when {
+            isOff && raw > 1f - FILTER_ENDPOINT_ACTIVE_START -> 1f
+            raw >= 1f - detent -> 1f
+            raw > 1f - FILTER_ENDPOINT_ACTIVE_START -> 1f - FILTER_ENDPOINT_ACTIVE_START
+            else -> raw
+        }
+    }
+}
+
+@Composable
+private fun LowPassInfinitySlider(
+    cutoffHz: Float,
+    enabled: Boolean,
+    minimumHz: Float,
+    baseToHz: (Float) -> Float,
+    baseFromHz: (Float) -> Float,
+    onCutoffChange: (Float) -> Unit,
+    onEnabledChange: (Boolean) -> Unit,
+) {
+    val physicalValue = if (enabled) {
+        lowPassHzToInfinitySlider(cutoffHz, baseFromHz)
+    } else {
+        1f
+    }
+
+    OscopeSlider(
+        value = physicalValue,
+        onValueChange = { physical ->
+            if (physical >= 0.999f) {
+                if (enabled) onEnabledChange(false)
+            } else {
+                if (!enabled) onEnabledChange(true)
+                onCutoffChange(
+                    snapExtendedLowPassHz(
+                        lowPassInfinitySliderToHz(physical, minimumHz, baseToHz),
+                        minimumHz,
+                    )
+                )
+            }
+        },
+        onValueChangeFinished = {},
+        valueRange = 0f..1f,
+        steps = 220,
+        accentColor = MaterialTheme.colorScheme.primary,
+        offState = false,
+        showContainer = false,
+        compact = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun FilterEndpointSlider(
+    freq01: Float,
+    enabled: Boolean,
+    offEdge: FilterOffEdge,
+    offDetentFraction: Float = FILTER_ENDPOINT_DETENT,
+    onFreq01Change: (Float) -> Unit,
+    onEnabledChange: (Boolean) -> Unit,
+    onValueChangeFinished: () -> Unit,
+) {
+    val activeSpan = 1f - FILTER_ENDPOINT_ACTIVE_START
+    val detent = offDetentFraction.coerceIn(0.02f, 0.09f)
+    val physicalValue = when {
+        !enabled && offEdge == FilterOffEdge.START -> 0f
+        !enabled && offEdge == FilterOffEdge.END -> 1f
+        offEdge == FilterOffEdge.START -> (1f - activeSpan) + freq01.coerceIn(0f, 1f) * activeSpan
+        else -> freq01.coerceIn(0f, 1f) * activeSpan
+    }
+    val offColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+    var detentIsOff by remember { mutableStateOf(!enabled) }
+    LaunchedEffect(enabled) {
+        detentIsOff = !enabled
+    }
+
+    OscopeSlider(
+        value = physicalValue,
+        onValueChange = { physical ->
+            val shouldTurnOff = when (offEdge) {
+                FilterOffEdge.START -> physical <= detent
+                FilterOffEdge.END -> physical >= 1f - detent
+            }
+            if (shouldTurnOff) {
+                if (!detentIsOff) {
+                    detentIsOff = true
+                }
+                if (enabled) onEnabledChange(false)
+            } else {
+                if (detentIsOff) {
+                    detentIsOff = false
+                }
+                if (!enabled) onEnabledChange(true)
+                val normalized = when (offEdge) {
+                    FilterOffEdge.START -> (physical - (1f - activeSpan)) / activeSpan
+                    FilterOffEdge.END -> physical / activeSpan
+                }
+                onFreq01Change(normalized.coerceIn(0f, 1f))
+            }
+        },
+        onValueChangeFinished = onValueChangeFinished,
+        valueRange = 0f..1f,
+        steps = 220,
+        accentColor = if (enabled) MaterialTheme.colorScheme.primary else offColor,
+        offState = !enabled,
+        offLabel = stringResource(R.string.filter_off_thumb),
+        showContainer = false,
+        compact = true,
+        dragFractionTransform = {
+            filterEndpointDetentFraction(
+                rawFraction = it,
+                offEdge = offEdge,
+                isOff = detentIsOff,
+                detentFraction = detent,
+            )
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun FilterTitleRow(
+    valueRes: Int,
+    setTitleRes: Int,
+    infoTitleRes: Int,
+    infoMessageRes: Int,
+    cutoffHz: Float,
+    displayedHz: Float,
+    order: Int,
+    snap: (Float) -> Float,
+    format: (Float) -> String,
+    onCutoffChange: (Float) -> Unit,
+    onOrderChange: (Int) -> Unit,
+    enabled: Boolean = true,
+    offValueRes: Int? = null,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ClickToEditNumberText(
+            text = if (!enabled && offValueRes != null) {
+                stringResource(offValueRes)
+            } else {
+                stringResource(valueRes, format(displayedHz))
+            },
+            initialText = format(cutoffHz),
+            title = stringResource(setTitleRes),
+            unit = "Hz",
+            parseAndClamp = { text ->
+                text.trim().replace(",", ".").toFloatOrNull()?.let(snap)
+            },
+            onValue = { onCutoffChange(snap(it)) },
+            style = MaterialTheme.typography.bodyMedium,
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier.weight(1f),
+            trailingIcon = {
+                InfoIconButton(
+                    stringResource(infoTitleRes),
+                    stringResource(infoMessageRes),
+                )
+            },
+        )
+        FilterOrderSelector(
+            order = order,
+            orderOptions = (1..8).toList(),
+            onOrderChange = onOrderChange,
+            compact = true,
+        )
+    }
+}
+
+@Composable
+private fun ExtraFilterStage(
+    stageIndex: Int,
+    filterNameRes: Int,
+    stageCutoffs: List<Float>,
+    fallbackCutoff: Float,
+    toSlider: (Float) -> Float,
+    fromSlider: (Float) -> Float,
+    snap: (Float) -> Float,
+    format: (Float) -> String,
+    onStageCutoffChange: (Int, Float) -> Unit,
+) {
+    FilterStageCutoffControl(
+        stageIndex = stageIndex,
+        filterNameRes = filterNameRes,
+        cutoffHz = stageCutoffs.getOrElse(stageIndex) { fallbackCutoff },
+        toSlider = toSlider,
+        fromSlider = fromSlider,
+        snap = snap,
+        format = format,
+        onCutoffChange = { onStageCutoffChange(stageIndex, it) },
+    )
+}
+
+@Composable
+private fun FilterDisclosureSection(
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    header: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.30f))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onExpandedChange(!expanded) },
+            ) {
+                header()
+            }
+            IconButton(
+                onClick = { onExpandedChange(!expanded) },
+                modifier = Modifier.size(34.dp),
+            ) {
+                Icon(
+                    painter = painterResource(
+                        if (expanded) R.drawable.ic_expand_less else R.drawable.ic_expand_more
+                    ),
+                    contentDescription = stringResource(
+                        if (expanded) R.string.common_collapse else R.string.common_expand
+                    ),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (expanded) {
+            Column(
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PortraitSettingsSection(
     modifier: Modifier = Modifier,
@@ -369,23 +728,15 @@ internal fun PortraitSettingsSection(
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<RecordedClip?>(null) }
     var testSignalMenu by remember { mutableStateOf(false) }
+    var showLowPassControls by rememberSaveable { mutableStateOf(false) }
+    var showHighPassControls by rememberSaveable { mutableStateOf(false) }
+    var showLowPassInverseControls by rememberSaveable { mutableStateOf(false) }
+    var showHighPassInverseControls by rememberSaveable { mutableStateOf(false) }
 
-    var lpFreq01 by remember { mutableStateOf(hzToSliderBlend(state.lowPassCutoff, 600f, 30001f, linearWeight = 0.5f)) }
     var hpFreq01 by remember { mutableStateOf(hzToSlider(state.highPassCutoff, 20f, 10000f)) }
-    var lpDragging by remember { mutableStateOf(false) }
     var hpDragging by remember { mutableStateOf(false) }
 
     // 拖动时标题显示值：做轻微低通平滑；实际参数仍实时生效
-    val lowPassDisplayHzTarget = if (lpDragging)
-        sliderToHzBlend(lpFreq01, 600f, 30001f, linearWeight = 0.5f)
-    else state.lowPassCutoff
-    val lowPassDisplayHz = rememberDisplayLowPass(
-        target = lowPassDisplayHzTarget,
-        resetKey = "lowPassHz",
-        alpha = 0.44f,
-        snapThreshold = 1f,
-    )
-
     val highPassDisplayHzTarget = if (hpDragging)
         sliderToHz(hpFreq01, 20f, 10000f)
     else state.highPassCutoff
@@ -396,21 +747,11 @@ internal fun PortraitSettingsSection(
         snapThreshold = 0.25f,
     )
 
-    LaunchedEffect(state.lowPassCutoff) {
-        if (!lpDragging) lpFreq01 = hzToSliderBlend(state.lowPassCutoff, 600f, 30001f, linearWeight = 0.5f)
-    }
     LaunchedEffect(state.highPassCutoff) {
         if (!hpDragging) hpFreq01 = hzToSlider(state.highPassCutoff, 20f, 10000f)
     }
 
     // 拖动时实时影响滤波，效果会立即体现在波形上，而不是等松手。
-    LaunchedEffect(lpDragging, lpFreq01) {
-        if (!lpDragging) return@LaunchedEffect
-        kotlinx.coroutines.delay(8)
-        audioViewModel.updateLowPassSlider(
-            snapLowPassHz(sliderToHzBlend(lpFreq01, 600f, 30001f, linearWeight = 0.5f))
-        )
-    }
     LaunchedEffect(hpDragging, hpFreq01) {
         if (!hpDragging) return@LaunchedEffect
         kotlinx.coroutines.delay(8)
@@ -598,150 +939,205 @@ internal fun PortraitSettingsSection(
             )
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ClickToEditNumberText(
-                    text = stringResource(R.string.low_pass_value_hz, formatLowPassHz(lowPassDisplayHz)),
-                    initialText = formatLowPassHz(state.lowPassCutoff),
-                    title = stringResource(R.string.low_pass_set_title),
-                    unit = "Hz",
-                    parseAndClamp = { s -> s.trim().replace(",", ".").toFloatOrNull()?.let { snapLowPassHz(it) } },
-                    onValue = { hz ->
-                        lpDragging = false
-                        val snapped = snapLowPassHz(hz)
-                        audioViewModel.updateLowPassSlider(snapped)
-                        lpFreq01 = hzToSliderBlend(snapped, 600f, 30001f, linearWeight = 0.5f)
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.weight(1f),
-                    trailingIcon = {
-                        InfoIconButton(
-                            stringResource(R.string.low_pass_info_title),
-                            stringResource(R.string.low_pass_info_message),
-                        )
-                    },
+        FilterDisclosureSection(
+            expanded = showLowPassControls,
+            onExpandedChange = { showLowPassControls = it },
+            header = {
+                FilterTitleRow(
+                    valueRes = R.string.low_pass_value_hz,
+                    setTitleRes = R.string.low_pass_set_title,
+                    infoTitleRes = R.string.low_pass_info_title,
+                    infoMessageRes = R.string.low_pass_info_message,
+                    cutoffHz = state.lowPassCutoff,
+                    displayedHz = state.lowPassCutoff,
+                    order = state.lowPassOrder,
+                    snap = { snapExtendedLowPassHz(it, 600f) },
+                    format = { formatExtendedLowPassHz(it, 600f) },
+                    onCutoffChange = audioViewModel::updateLowPassSlider,
+                    onOrderChange = actions.onSetLowPassOrder,
+                    enabled = state.lowPassEnabled,
+                    offValueRes = R.string.low_pass_off_value,
                 )
-                Switch(
-                    checked = state.lowPassEnabled,
-                    onCheckedChange = actions.onToggleLowPass,
+            },
+        ) {
+            LowPassInfinitySlider(
+                cutoffHz = state.lowPassCutoff,
+                enabled = state.lowPassEnabled,
+                minimumHz = 600f,
+                baseToHz = {
+                    sliderToHzBlend(it, 600f, LOW_PASS_INFINITY_BASE_HZ, linearWeight = 0.5f)
+                },
+                baseFromHz = {
+                    hzToSliderBlend(it, 600f, LOW_PASS_INFINITY_BASE_HZ, linearWeight = 0.5f)
+                },
+                onCutoffChange = audioViewModel::updateLowPassSlider,
+                onEnabledChange = actions.onToggleLowPass,
+            )
+            for (stageIndex in 1 until state.lowPassOrder.coerceIn(1, 8)) {
+                ExtraFilterStage(
+                    stageIndex = stageIndex,
+                    filterNameRes = R.string.filter_low_pass_name,
+                    stageCutoffs = state.lowPassStageCutoffs,
+                    fallbackCutoff = state.lowPassCutoff,
+                    toSlider = { hzToSliderBlend(it, 600f, 30001f, linearWeight = 0.5f) },
+                    fromSlider = { sliderToHzBlend(it, 600f, 30001f, linearWeight = 0.5f) },
+                    snap = ::snapLowPassHz,
+                    format = ::formatLowPassHz,
+                    onStageCutoffChange = actions.onSetLowPassStageCutoff,
                 )
             }
-            FilterOrderSelector(
-                order = state.lowPassOrder,
-                orderOptions = (1..8).toList(),
-                onOrderChange = actions.onSetLowPassOrder,
-            )
         }
 
-        LowHighPassRow(
-            freq01 = lpFreq01,
-            onFreq01Change = {
-                lpDragging = true
-                lpFreq01 = it
-            },
-            onFreq01ChangeFinished = {
-                lpDragging = false
-                audioViewModel.updateLowPassSlider(snapLowPassHz(sliderToHzBlend(lpFreq01, 600f, 30001f, linearWeight = 0.5f)))
-            },
-        )
-        for (stageIndex in 1 until state.lowPassOrder) {
-            FilterStageCutoffControl(
-                stageIndex = stageIndex,
-                cutoffHz = state.lowPassStageCutoffs.getOrElse(stageIndex) {
-                    state.lowPassStageCutoffs.lastOrNull() ?: state.lowPassCutoff
-                },
-                toSlider = {
-                    hzToSliderBlend(it, 600f, 30001f, linearWeight = 0.5f)
-                },
-                fromSlider = {
-                    sliderToHzBlend(it, 600f, 30001f, linearWeight = 0.5f)
-                },
-                snap = ::snapLowPassHz,
-                format = ::formatLowPassHz,
-                onCutoffChange = {
-                    actions.onSetLowPassStageCutoff(stageIndex, it)
-                },
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ClickToEditNumberText(
-                    text = stringResource(R.string.high_pass_value_hz, formatHighPassHz(highPassDisplayHz)),
-                    initialText = formatHighPassHz(state.highPassCutoff),
-                    title = stringResource(R.string.high_pass_set_title),
-                    unit = "Hz",
-                    parseAndClamp = { s -> s.trim().replace(",", ".").toFloatOrNull()?.let { snapHighPassHz(it) } },
-                    onValue = { hz ->
+        FilterDisclosureSection(
+            expanded = showHighPassControls,
+            onExpandedChange = { showHighPassControls = it },
+            header = {
+                FilterTitleRow(
+                    valueRes = R.string.high_pass_value_hz,
+                    setTitleRes = R.string.high_pass_set_title,
+                    infoTitleRes = R.string.high_pass_info_title,
+                    infoMessageRes = R.string.high_pass_info_message,
+                    cutoffHz = state.highPassCutoff,
+                    displayedHz = highPassDisplayHz,
+                    order = state.highPassOrder,
+                    snap = ::snapHighPassHz,
+                    format = ::formatHighPassHz,
+                    onCutoffChange = { hz ->
                         hpDragging = false
-                        val snapped = snapHighPassHz(hz)
-                        audioViewModel.updateHighPassSlider(snapped)
-                        hpFreq01 = hzToSlider(snapped, 20f, 10000f)
+                        audioViewModel.updateHighPassSlider(hz)
+                        hpFreq01 = hzToSlider(hz, 20f, 10000f)
                     },
-                    style = MaterialTheme.typography.bodyLarge,
-                contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.weight(1f),
-                    trailingIcon = {
-                        InfoIconButton(
-                            stringResource(R.string.high_pass_info_title),
-                            stringResource(R.string.high_pass_info_message),
-                        )
-                    },
+                    onOrderChange = actions.onSetHighPassOrder,
+                    enabled = state.highPassEnabled,
+                    offValueRes = R.string.high_pass_off_value,
                 )
-                Switch(
-                    checked = state.highPassEnabled,
-                    onCheckedChange = actions.onToggleHighPass,
+            },
+        ) {
+            FilterEndpointSlider(
+                freq01 = hpFreq01,
+                enabled = state.highPassEnabled,
+                offEdge = FilterOffEdge.START,
+                onFreq01Change = {
+                    hpDragging = true
+                    hpFreq01 = it
+                },
+                onEnabledChange = actions.onToggleHighPass,
+                onValueChangeFinished = {
+                    hpDragging = false
+                    if (state.highPassEnabled) {
+                        audioViewModel.updateHighPassSlider(
+                            snapHighPassHz(sliderToHz(hpFreq01, 20f, 10000f))
+                        )
+                    }
+                },
+            )
+            for (stageIndex in 1 until state.highPassOrder.coerceIn(1, 8)) {
+                ExtraFilterStage(
+                    stageIndex = stageIndex,
+                    filterNameRes = R.string.filter_high_pass_name,
+                    stageCutoffs = state.highPassStageCutoffs,
+                    fallbackCutoff = state.highPassCutoff,
+                    toSlider = { hzToSlider(it, 20f, 10000f) },
+                    fromSlider = { sliderToHz(it, 20f, 10000f) },
+                    snap = ::snapHighPassHz,
+                    format = ::formatHighPassHz,
+                    onStageCutoffChange = actions.onSetHighPassStageCutoff,
                 )
             }
-            FilterOrderSelector(
-                order = state.highPassOrder,
-                orderOptions = (1..8).toList(),
-                onOrderChange = actions.onSetHighPassOrder,
-            )
         }
 
-        LowHighPassRow(
-            freq01 = hpFreq01,
-            onFreq01Change = {
-                hpDragging = true
-                hpFreq01 = it
+        FilterDisclosureSection(
+            expanded = showLowPassInverseControls,
+            onExpandedChange = { showLowPassInverseControls = it },
+            header = {
+                FilterTitleRow(
+                    valueRes = R.string.low_pass_inverse_value_hz,
+                    setTitleRes = R.string.low_pass_inverse_set_title,
+                    infoTitleRes = R.string.low_pass_inverse_info_title,
+                    infoMessageRes = R.string.low_pass_inverse_info_message,
+                    cutoffHz = state.lowPassInverseCutoff,
+                    displayedHz = state.lowPassInverseCutoff,
+                    order = state.lowPassInverseOrder,
+                    snap = { snapExtendedLowPassHz(it, 100f) },
+                    format = { formatExtendedLowPassHz(it, 100f) },
+                    onCutoffChange = { actions.onSetLowPassInverseCutoff(0, it) },
+                    onOrderChange = actions.onSetLowPassInverseOrder,
+                    enabled = state.lowPassInverseEnabled,
+                    offValueRes = R.string.low_pass_inverse_off_value,
+                )
             },
-            onFreq01ChangeFinished = {
-                hpDragging = false
-                audioViewModel.updateHighPassSlider(snapHighPassHz(sliderToHz(hpFreq01, 20f, 10000f)))
-            },
-        )
-        for (stageIndex in 1 until state.highPassOrder) {
-            FilterStageCutoffControl(
-                stageIndex = stageIndex,
-                cutoffHz = state.highPassStageCutoffs.getOrElse(stageIndex) {
-                    state.highPassStageCutoffs.lastOrNull() ?: state.highPassCutoff
-                },
-                toSlider = { hzToSlider(it, 20f, 10000f) },
-                fromSlider = { sliderToHz(it, 20f, 10000f) },
-                snap = ::snapHighPassHz,
-                format = ::formatHighPassHz,
-                onCutoffChange = {
-                    actions.onSetHighPassStageCutoff(stageIndex, it)
-                },
+        ) {
+            LowPassInfinitySlider(
+                cutoffHz = state.lowPassInverseCutoff,
+                enabled = state.lowPassInverseEnabled,
+                minimumHz = 100f,
+                baseToHz = { sliderToHz(it, 100f, LOW_PASS_INFINITY_BASE_HZ) },
+                baseFromHz = { hzToSlider(it, 100f, LOW_PASS_INFINITY_BASE_HZ) },
+                onCutoffChange = { actions.onSetLowPassInverseCutoff(0, it) },
+                onEnabledChange = actions.onToggleLowPassInverse,
             )
+            for (stageIndex in 1 until state.lowPassInverseOrder.coerceIn(1, 8)) {
+                ExtraFilterStage(
+                    stageIndex = stageIndex,
+                    filterNameRes = R.string.filter_low_pass_inverse_name,
+                    stageCutoffs = state.lowPassInverseStageCutoffs,
+                    fallbackCutoff = state.lowPassInverseCutoff,
+                    toSlider = { hzToSlider(it, 100f, 30000f) },
+                    fromSlider = { sliderToHz(it, 100f, 30000f) },
+                    snap = ::snapLowPassInverseHz,
+                    format = ::formatLowPassInverseHz,
+                    onStageCutoffChange = actions.onSetLowPassInverseCutoff,
+                )
+            }
+        }
+
+        FilterDisclosureSection(
+            expanded = showHighPassInverseControls,
+            onExpandedChange = { showHighPassInverseControls = it },
+            header = {
+                FilterTitleRow(
+                    valueRes = R.string.high_pass_inverse_value_hz,
+                    setTitleRes = R.string.high_pass_inverse_set_title,
+                    infoTitleRes = R.string.high_pass_inverse_info_title,
+                    infoMessageRes = R.string.high_pass_inverse_info_message,
+                    cutoffHz = state.highPassInverseCutoff,
+                    displayedHz = state.highPassInverseCutoff,
+                    order = state.highPassInverseOrder,
+                    snap = ::snapHighPassInverseHz,
+                    format = ::formatHighPassInverseHz,
+                    onCutoffChange = { actions.onSetHighPassInverseCutoff(0, it) },
+                    onOrderChange = actions.onSetHighPassInverseOrder,
+                    enabled = state.highPassInverseEnabled,
+                    offValueRes = R.string.high_pass_inverse_off_value,
+                )
+            },
+        ) {
+            FilterEndpointSlider(
+                freq01 = hzToSlider(state.highPassInverseCutoff, 20f, 10000f),
+                enabled = state.highPassInverseEnabled,
+                offEdge = FilterOffEdge.START,
+                onFreq01Change = {
+                    actions.onSetHighPassInverseCutoff(
+                        0,
+                        snapHighPassInverseHz(sliderToHz(it, 20f, 10000f)),
+                    )
+                },
+                onEnabledChange = actions.onToggleHighPassInverse,
+                onValueChangeFinished = {},
+            )
+            for (stageIndex in 1 until state.highPassInverseOrder.coerceIn(1, 8)) {
+                ExtraFilterStage(
+                    stageIndex = stageIndex,
+                    filterNameRes = R.string.filter_high_pass_inverse_name,
+                    stageCutoffs = state.highPassInverseStageCutoffs,
+                    fallbackCutoff = state.highPassInverseCutoff,
+                    toSlider = { hzToSlider(it, 20f, 10000f) },
+                    fromSlider = { sliderToHz(it, 20f, 10000f) },
+                    snap = ::snapHighPassInverseHz,
+                    format = ::formatHighPassInverseHz,
+                    onStageCutoffChange = actions.onSetHighPassInverseCutoff,
+                )
+            }
         }
 
         EqPanel(
@@ -767,6 +1163,14 @@ internal fun PortraitSettingsSection(
             highPassCutoff = state.highPassCutoff,
             highPassStageCutoffs = state.highPassStageCutoffs,
             highPassOrder = state.highPassOrder,
+            lowPassInverseEnabled = state.lowPassInverseEnabled,
+            lowPassInverseCutoff = state.lowPassInverseCutoff,
+            lowPassInverseStageCutoffs = state.lowPassInverseStageCutoffs,
+            lowPassInverseOrder = state.lowPassInverseOrder,
+            highPassInverseEnabled = state.highPassInverseEnabled,
+            highPassInverseCutoff = state.highPassInverseCutoff,
+            highPassInverseStageCutoffs = state.highPassInverseStageCutoffs,
+            highPassInverseOrder = state.highPassInverseOrder,
             sampleRate = 44100,
         )
 
@@ -1053,10 +1457,3 @@ internal fun PortraitSettingsSection(
         // custom recording storage moved to the compact settings menu (see OscopeApp)
     }
 }
-
-
-
-
-
-
-

@@ -9,7 +9,7 @@ import org.json.JSONObject
  * - schemaVersion 用于后续兼容扩展
  */
 data class FilterPreset(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val name: String? = null,
 
     // HP/LP
@@ -22,6 +22,16 @@ data class FilterPreset(
     val highPassCutoffHz: Float,
     val highPassOrder: Int,
     val highPassStageCutoffsHz: List<Float> = listOf(highPassCutoffHz),
+
+    val lowPassInverseEnabled: Boolean = false,
+    val lowPassInverseCutoffHz: Float = 30000f,
+    val lowPassInverseOrder: Int = 1,
+    val lowPassInverseStageCutoffsHz: List<Float> = listOf(lowPassInverseCutoffHz),
+
+    val highPassInverseEnabled: Boolean = false,
+    val highPassInverseCutoffHz: Float = 20f,
+    val highPassInverseOrder: Int = 1,
+    val highPassInverseStageCutoffsHz: List<Float> = listOf(highPassInverseCutoffHz),
 
     // gains / display
     val filterGain: Float,
@@ -61,6 +71,22 @@ data class FilterPreset(
                 .put("cutoffHz", highPassCutoffHz)
                 .put("order", highPassOrder)
                 .put("stageCutoffsHz", JSONArray(highPassStageCutoffsHz))
+        )
+        root.put(
+            "lowPassInverse",
+            JSONObject()
+                .put("enabled", lowPassInverseEnabled)
+                .put("cutoffHz", lowPassInverseCutoffHz)
+                .put("order", lowPassInverseOrder)
+                .put("stageCutoffsHz", JSONArray(lowPassInverseStageCutoffsHz))
+        )
+        root.put(
+            "highPassInverse",
+            JSONObject()
+                .put("enabled", highPassInverseEnabled)
+                .put("cutoffHz", highPassInverseCutoffHz)
+                .put("order", highPassInverseOrder)
+                .put("stageCutoffsHz", JSONArray(highPassInverseStageCutoffsHz))
         )
 
         root.put(
@@ -108,6 +134,8 @@ data class FilterPreset(
 
             val lp = root.optJSONObject("lowPass") ?: JSONObject()
             val hp = root.optJSONObject("highPass") ?: JSONObject()
+            val lpInverse = root.optJSONObject("lowPassInverse") ?: JSONObject()
+            val hpInverse = root.optJSONObject("highPassInverse") ?: JSONObject()
             val display = root.optJSONObject("display") ?: JSONObject()
             val gain = root.optJSONObject("gain") ?: JSONObject()
             val eq = root.optJSONObject("eq") ?: JSONObject()
@@ -144,6 +172,10 @@ data class FilterPreset(
             val lowPassOrder = lp.optInt("order", 2)
             val highPassCutoff = hp.optDouble("cutoffHz", 20.0).toFloat()
             val highPassOrder = hp.optInt("order", 2)
+            val lowPassInverseCutoff = lpInverse.optDouble("cutoffHz", 30000.0).toFloat()
+            val lowPassInverseOrder = lpInverse.optInt("order", 1)
+            val highPassInverseCutoff = hpInverse.optDouble("cutoffHz", 20.0).toFloat()
+            val highPassInverseOrder = hpInverse.optInt("order", 1)
 
             return FilterPreset(
                 schemaVersion = schemaVersion,
@@ -156,6 +188,22 @@ data class FilterPreset(
                 highPassCutoffHz = highPassCutoff,
                 highPassOrder = highPassOrder,
                 highPassStageCutoffsHz = stageCutoffs(hp, highPassCutoff, highPassOrder),
+                lowPassInverseEnabled = lpInverse.optBoolean("enabled", false),
+                lowPassInverseCutoffHz = lowPassInverseCutoff,
+                lowPassInverseOrder = lowPassInverseOrder,
+                lowPassInverseStageCutoffsHz = stageCutoffs(
+                    lpInverse,
+                    lowPassInverseCutoff,
+                    lowPassInverseOrder,
+                ),
+                highPassInverseEnabled = hpInverse.optBoolean("enabled", false),
+                highPassInverseCutoffHz = highPassInverseCutoff,
+                highPassInverseOrder = highPassInverseOrder,
+                highPassInverseStageCutoffsHz = stageCutoffs(
+                    hpInverse,
+                    highPassInverseCutoff,
+                    highPassInverseOrder,
+                ),
                 filterGain = gain.optDouble("filterGain", 1.0).toFloat(),
                 windowMs = display.optDouble("windowMs", 30.0).toFloat(),
                 ampScale = display.optDouble("ampScale", 1.0).toFloat(),

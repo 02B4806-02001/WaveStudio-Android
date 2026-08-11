@@ -114,6 +114,14 @@ fun computeEqResponse(
     highPassCutoff: Float,
     highPassStageCutoffs: List<Float>,
     highPassOrder: Int,
+    lowPassInverseEnabled: Boolean = false,
+    lowPassInverseCutoff: Float = 30000f,
+    lowPassInverseStageCutoffs: List<Float> = listOf(lowPassInverseCutoff),
+    lowPassInverseOrder: Int = 1,
+    highPassInverseEnabled: Boolean = false,
+    highPassInverseCutoff: Float = 20f,
+    highPassInverseStageCutoffs: List<Float> = listOf(highPassInverseCutoff),
+    highPassInverseOrder: Int = 1,
     filterGain: Float,
     sampleRate: Int,
 ): FloatArray {
@@ -185,24 +193,51 @@ fun computeEqResponse(
         }
 
     val nyquist = sampleRate / 2f - 1f
-    if (lowPassEnabled) {
-        repeat(lowPassOrder.coerceIn(1, 8)) { stage ->
-            val cutoff = lowPassStageCutoffs.getOrElse(stage) { lowPassCutoff }
+    val inversePoleRadius = 0.9999f
+
+    fun tustinA1(cutoff: Float): Pair<Float, Float> {
+        val safeCutoff = cutoff.coerceIn(0.001f, sampleRate * 0.499999f)
+        val k = kotlin.math.tan(PI.toFloat() * safeCutoff / sampleRate)
+        return k to ((k - 1f) / (1f + k))
+    }
+
+    if (highPassInverseEnabled) {
+        repeat(highPassInverseOrder.coerceIn(1, 8)) { stage ->
+            val cutoff = highPassInverseStageCutoffs.getOrElse(stage) { highPassInverseCutoff }
                 .coerceIn(5f, nyquist)
-            val dt = 1f / sampleRate
-            val rc = 1f / (2f * PI.toFloat() * cutoff)
-            val alpha = (dt / (rc + dt)).coerceIn(0f, 1f)
-            coefs += Coef(alpha, 0f, 0f, alpha - 1f, 0f)
+            val (_, a1) = tustinA1(cutoff)
+            val scale = (1f + inversePoleRadius) / (1f - a1)
+            coefs += Coef(scale, a1 * scale, 0f, -inversePoleRadius, 0f)
         }
     }
+
     if (highPassEnabled) {
         repeat(highPassOrder.coerceIn(1, 8)) { stage ->
             val cutoff = highPassStageCutoffs.getOrElse(stage) { highPassCutoff }
                 .coerceIn(5f, nyquist)
-            val dt = 1f / sampleRate
-            val rc = 1f / (2f * PI.toFloat() * cutoff)
-            val alpha = (rc / (rc + dt)).coerceIn(0f, 1f)
-            coefs += Coef(alpha, -alpha, 0f, -alpha, 0f)
+            val (k, a1) = tustinA1(cutoff)
+            val b = 1f / (1f + k)
+            coefs += Coef(b, -b, 0f, a1, 0f)
+        }
+    }
+
+    if (lowPassInverseEnabled) {
+        repeat(lowPassInverseOrder.coerceIn(1, 8)) { stage ->
+            val cutoff = lowPassInverseStageCutoffs.getOrElse(stage) { lowPassInverseCutoff }
+                .coerceIn(5f, nyquist)
+            val (_, a1) = tustinA1(cutoff)
+            val scale = (1f + inversePoleRadius) / (1f + a1)
+            coefs += Coef(scale, a1 * scale, 0f, inversePoleRadius, 0f)
+        }
+    }
+
+    if (lowPassEnabled) {
+        repeat(lowPassOrder.coerceIn(1, 8)) { stage ->
+            val cutoff = lowPassStageCutoffs.getOrElse(stage) { lowPassCutoff }
+                .coerceIn(5f, nyquist)
+            val (k, a1) = tustinA1(cutoff)
+            val b = k / (1f + k)
+            coefs += Coef(b, b, 0f, a1, 0f)
         }
     }
 
