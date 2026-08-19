@@ -89,79 +89,6 @@ import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.sqrt
 
-internal data class PortraitSettingsState(
-    val isRunning: Boolean,
-    val useTestSignal: Boolean,
-    val testSignalPreset: AudioEngineViewModel.TestSignalPreset,
-    val useImportedSignal: Boolean,
-    val importedAudioLabel: String?,
-    val isImportingAudio: Boolean,
-    val importProgress: Float,
-    val importResultMessage: String?,
-    val isRecording: Boolean,
-    val isMonitoring: Boolean,
-    val engineError: String?,
-    val recordings: List<RecordedClip>,
-    val recentlyDeletedRecordings: List<RecordedClip>,
-    val lowPassEnabled: Boolean,
-    val lowPassCutoff: Float,
-    val lowPassStageCutoffs: List<Float>,
-    val highPassEnabled: Boolean,
-    val highPassCutoff: Float,
-    val highPassStageCutoffs: List<Float>,
-    val lowPassOrder: Int,
-    val highPassOrder: Int,
-    val lowPassInverseEnabled: Boolean,
-    val lowPassInverseCutoff: Float,
-    val lowPassInverseStageCutoffs: List<Float>,
-    val lowPassInverseOrder: Int,
-    val highPassInverseEnabled: Boolean,
-    val highPassInverseCutoff: Float,
-    val highPassInverseStageCutoffs: List<Float>,
-    val highPassInverseOrder: Int,
-    val windowMs: Float,
-    val filterGain: Float,
-    val eqEnabled: Boolean,
-    val eqBands: List<AudioEngineViewModel.EqBand>,
-    val globalHighPassEnabled: Boolean,
-    val globalHighPassCutoff: Float,
-    val playingId: String?,
-    val playbackPositionMs: Long,
-    val playbackDurationMs: Long,
-)
-
-internal data class PortraitSettingsActions(
-    val onStartStopAction: () -> Unit,
-    val onRecordAction: () -> Unit,
-    val onMonitoringToggle: () -> Unit,
-    val onToggleLowPass: (Boolean) -> Unit,
-    val onToggleHighPass: (Boolean) -> Unit,
-    val onSetLowPassOrder: (Int) -> Unit,
-    val onSetHighPassOrder: (Int) -> Unit,
-    val onSetLowPassStageCutoff: (Int, Float) -> Unit,
-    val onSetHighPassStageCutoff: (Int, Float) -> Unit,
-    val onToggleLowPassInverse: (Boolean) -> Unit,
-    val onToggleHighPassInverse: (Boolean) -> Unit,
-    val onSetLowPassInverseOrder: (Int) -> Unit,
-    val onSetHighPassInverseOrder: (Int) -> Unit,
-    val onSetLowPassInverseCutoff: (Int, Float) -> Unit,
-    val onSetHighPassInverseCutoff: (Int, Float) -> Unit,
-    val onUpdateFilterGain: (Float) -> Unit,
-    val onUpdateTimeSlider: (Float) -> Unit,
-    val onSetEqEnabled: (Boolean) -> Unit,
-    val onResetEq: () -> Unit,
-    val onSetEqBandEnabled: (Int, Boolean) -> Unit,
-    val onSetEqBandType: (Int, AudioEngineViewModel.EqBandType) -> Unit,
-    val onSetEqBandFreq: (Int, Float) -> Unit,
-    val onSetEqBandGainDb: (Int, Float) -> Unit,
-    val onSetEqBandQ: (Int, Float) -> Unit,
-    val onSetEqGraphDragging: (Boolean) -> Unit,
-    val onToggleVvvfTestSignal: () -> Unit,
-    val onSetTestSignalPreset: (AudioEngineViewModel.TestSignalPreset) -> Unit,
-    val onToggleGlobalHighPass: (Boolean) -> Unit,
-    val onSetGlobalHighPassCutoff: (Float) -> Unit,
-)
-
 private fun showCenterToast(context: android.content.Context, msg: String) {
     try {
         val t = Toast.makeText(context, msg, Toast.LENGTH_SHORT)
@@ -1140,6 +1067,49 @@ internal fun PortraitSettingsSection(
             }
         }
 
+        run {
+            val limitText = String.format(Locale.US, "%.1f", state.inverseGainLimitDb)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                ClickToEditNumberText(
+                    text = stringResource(R.string.inverse_soft_limit_value, limitText),
+                    initialText = limitText,
+                    title = stringResource(R.string.inverse_soft_limit_set_title),
+                    unit = "dB",
+                    parseAndClamp = { value ->
+                        value.trim().replace(",", ".").toFloatOrNull()
+                            ?.coerceIn(MIN_INVERSE_GAIN_LIMIT_DB, MAX_INVERSE_GAIN_LIMIT_DB)
+                    },
+                    onValue = actions.onUpdateInverseGainLimitDb,
+                    style = MaterialTheme.typography.bodyLarge,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.weight(1f),
+                    trailingIcon = {
+                        InfoIconButton(
+                            stringResource(R.string.inverse_soft_limit_info_title),
+                            stringResource(R.string.inverse_soft_limit_info_message),
+                        )
+                    },
+                )
+                ResetIconButton(
+                    onClick = {
+                        actions.onUpdateInverseGainLimitDb(DEFAULT_INVERSE_GAIN_LIMIT_DB)
+                    },
+                )
+            }
+            OscopeSlider(
+                value = state.inverseGainLimitDb,
+                onValueChange = actions.onUpdateInverseGainLimitDb,
+                valueRange = MIN_INVERSE_GAIN_LIMIT_DB..MAX_INVERSE_GAIN_LIMIT_DB,
+                steps = 87,
+                accentColor = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
         EqPanel(
             enabled = state.eqEnabled,
             draggable = eqDraggable,
@@ -1171,6 +1141,7 @@ internal fun PortraitSettingsSection(
             highPassInverseCutoff = state.highPassInverseCutoff,
             highPassInverseStageCutoffs = state.highPassInverseStageCutoffs,
             highPassInverseOrder = state.highPassInverseOrder,
+            inverseGainLimitDb = state.inverseGainLimitDb,
             sampleRate = 44100,
         )
 

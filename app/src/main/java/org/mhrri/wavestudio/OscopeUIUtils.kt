@@ -122,6 +122,7 @@ fun computeEqResponse(
     highPassInverseCutoff: Float = 20f,
     highPassInverseStageCutoffs: List<Float> = listOf(highPassInverseCutoff),
     highPassInverseOrder: Int = 1,
+    inverseGainLimitDb: Float = DEFAULT_INVERSE_GAIN_LIMIT_DB,
     filterGain: Float,
     sampleRate: Int,
 ): FloatArray {
@@ -193,8 +194,6 @@ fun computeEqResponse(
         }
 
     val nyquist = sampleRate / 2f - 1f
-    val inversePoleRadius = 0.9999f
-
     fun tustinA1(cutoff: Float): Pair<Float, Float> {
         val safeCutoff = cutoff.coerceIn(0.001f, sampleRate * 0.499999f)
         val k = kotlin.math.tan(PI.toFloat() * safeCutoff / sampleRate)
@@ -202,12 +201,16 @@ fun computeEqResponse(
     }
 
     if (highPassInverseEnabled) {
-        repeat(highPassInverseOrder.coerceIn(1, 8)) { stage ->
+        val order = highPassInverseOrder.coerceIn(1, 8)
+        val stageGainCeilingDb = softCapInverseGainDb(
+            Float.POSITIVE_INFINITY,
+            inverseGainLimitDb,
+        ) / order
+        repeat(order) { stage ->
             val cutoff = highPassInverseStageCutoffs.getOrElse(stage) { highPassInverseCutoff }
                 .coerceIn(5f, nyquist)
-            val (_, a1) = tustinA1(cutoff)
-            val scale = (1f + inversePoleRadius) / (1f - a1)
-            coefs += Coef(scale, a1 * scale, 0f, -inversePoleRadius, 0f)
+            val inverse = rtDesignRCHighPassInverse(sampleRate, cutoff, stageGainCeilingDb)
+            coefs += Coef(inverse.b0, inverse.b1, inverse.b2, inverse.a1, inverse.a2)
         }
     }
 
@@ -222,12 +225,16 @@ fun computeEqResponse(
     }
 
     if (lowPassInverseEnabled) {
-        repeat(lowPassInverseOrder.coerceIn(1, 8)) { stage ->
+        val order = lowPassInverseOrder.coerceIn(1, 8)
+        val stageGainCeilingDb = softCapInverseGainDb(
+            Float.POSITIVE_INFINITY,
+            inverseGainLimitDb,
+        ) / order
+        repeat(order) { stage ->
             val cutoff = lowPassInverseStageCutoffs.getOrElse(stage) { lowPassInverseCutoff }
                 .coerceIn(5f, nyquist)
-            val (_, a1) = tustinA1(cutoff)
-            val scale = (1f + inversePoleRadius) / (1f + a1)
-            coefs += Coef(scale, a1 * scale, 0f, inversePoleRadius, 0f)
+            val inverse = rtDesignRCLowPassInverse(sampleRate, cutoff, stageGainCeilingDb)
+            coefs += Coef(inverse.b0, inverse.b1, inverse.b2, inverse.a1, inverse.a2)
         }
     }
 

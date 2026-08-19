@@ -3,6 +3,10 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0183">
+        <item>新增反向滤波增益限制，提升处理稳定性</item>
+        <item>重构音频处理模块，优化代码结构</item>
+    </string-array>
     <string-array name="about_changelog_v0182">
         <item>新增低通和高通反向滤波，支持补偿外部滤波衰减</item>
         <item>优化 Trigger 状态同步与波形稳定性</item>

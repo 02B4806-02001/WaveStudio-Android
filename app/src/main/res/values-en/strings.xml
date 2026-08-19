@@ -113,6 +113,10 @@
     <string name="high_pass_inverse_set_title">Set High-Pass Inverse Cutoff</string>
     <string name="high_pass_inverse_info_title">High-Pass Inverse Filter</string>
     <string name="high_pass_inverse_info_message">Compensates low-frequency attenuation from an external high-pass filter. Match its order and cutoff where possible.</string>
+    <string name="inverse_soft_limit_value">Inverse Gain Limit %1$s dB</string>
+    <string name="inverse_soft_limit_set_title">Set Inverse Filter Gain Limit</string>
+    <string name="inverse_soft_limit_info_title">Inverse Filter Gain Limit</string>
+    <string name="inverse_soft_limit_info_message">No boost is 0 dB. At the configured gain, an atan soft knee allows up to about 1.5 dB of additional gain before smoothly approaching the ceiling. Multiple inverse stages share this total gain budget.</string>
     <string name="filter_off_thumb">Off</string>
     <string name="processed_gain_value">Output Gain %1$s dB (%2$s x)</string>
     <string name="processed_gain_set_title">Set Processed Gain</string>

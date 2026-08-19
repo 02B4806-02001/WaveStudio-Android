@@ -9,7 +9,7 @@ import org.json.JSONObject
  * - schemaVersion 用于后续兼容扩展
  */
 data class FilterPreset(
-    val schemaVersion: Int = 3,
+    val schemaVersion: Int = 4,
     val name: String? = null,
 
     // HP/LP
@@ -32,6 +32,8 @@ data class FilterPreset(
     val highPassInverseCutoffHz: Float = 20f,
     val highPassInverseOrder: Int = 1,
     val highPassInverseStageCutoffsHz: List<Float> = listOf(highPassInverseCutoffHz),
+
+    val inverseGainLimitDb: Float = DEFAULT_INVERSE_GAIN_LIMIT_DB,
 
     // gains / display
     val filterGain: Float,
@@ -99,6 +101,7 @@ data class FilterPreset(
             "gain",
             JSONObject()
                 .put("filterGain", filterGain)
+                .put("inverseGainLimitDb", inverseGainLimitDb)
         )
 
         root.put(
@@ -204,6 +207,10 @@ data class FilterPreset(
                     highPassInverseCutoff,
                     highPassInverseOrder,
                 ),
+                inverseGainLimitDb = gain.optDouble(
+                    "inverseGainLimitDb",
+                    DEFAULT_INVERSE_GAIN_LIMIT_DB.toDouble(),
+                ).toFloat(),
                 filterGain = gain.optDouble("filterGain", 1.0).toFloat(),
                 windowMs = display.optDouble("windowMs", 30.0).toFloat(),
                 ampScale = display.optDouble("ampScale", 1.0).toFloat(),

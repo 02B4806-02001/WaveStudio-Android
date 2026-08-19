@@ -698,6 +698,7 @@ fun EqPanel(
     highPassInverseCutoff: Float,
     highPassInverseStageCutoffs: List<Float>,
     highPassInverseOrder: Int,
+    inverseGainLimitDb: Float,
     sampleRate: Int,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -786,6 +787,7 @@ fun EqPanel(
             highPassInverseCutoff = highPassInverseCutoff,
             highPassInverseStageCutoffs = highPassInverseStageCutoffs,
             highPassInverseOrder = highPassInverseOrder,
+            inverseGainLimitDb = inverseGainLimitDb,
             filterGain = filterGain,
             sampleRate = sampleRate,
             draggable = draggable,
@@ -1071,6 +1073,7 @@ fun EqResponseGraph(
     highPassInverseCutoff: Float,
     highPassInverseStageCutoffs: List<Float>,
     highPassInverseOrder: Int,
+    inverseGainLimitDb: Float,
     filterGain: Float,
     sampleRate: Int,
     draggable: Boolean = false,
@@ -1219,6 +1222,7 @@ fun EqResponseGraph(
             highPassInverseCutoff = highPassInverseCutoff,
             highPassInverseStageCutoffs = highPassInverseStageCutoffs,
             highPassInverseOrder = highPassInverseOrder,
+            inverseGainLimitDb = inverseGainLimitDb,
             filterGain = filterGain,
             sampleRate = sampleRate,
         )

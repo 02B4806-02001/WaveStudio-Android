@@ -3,6 +3,10 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">Key updates in version %1$s:</string>
 
+    <string-array name="about_changelog_v0183">
+        <item>Added inverse-filter gain limiting for improved stability</item>
+        <item>Refactored audio processing modules and code structure</item>
+    </string-array>
     <string-array name="about_changelog_v0182">
         <item>Added inverse low-pass and high-pass filters for external response compensation</item>
         <item>Improved Trigger state synchronization and waveform stability</item>

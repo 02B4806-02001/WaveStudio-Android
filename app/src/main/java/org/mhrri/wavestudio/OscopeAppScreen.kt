@@ -564,6 +564,7 @@ fun OscopeApp(
     val highPassInverseCutoff by audioViewModel.highPassInverseCutoff.collectAsStateWithLifecycle()
     val highPassInverseStageCutoffs by audioViewModel.highPassInverseStageCutoffs.collectAsStateWithLifecycle()
     val highPassInverseOrder by audioViewModel.highPassInverseOrder.collectAsStateWithLifecycle()
+    val inverseGainLimitDb by audioViewModel.inverseGainLimitDb.collectAsStateWithLifecycle()
     val globalHighPassEnabled by audioViewModel.globalHighPassEnabled.collectAsStateWithLifecycle()
     val globalHighPassCutoff by audioViewModel.globalHighPassCutoff.collectAsStateWithLifecycle()
 
@@ -1434,6 +1435,7 @@ fun OscopeApp(
                 highPassInverseCutoff = highPassInverseCutoff,
                 highPassInverseStageCutoffs = highPassInverseStageCutoffs,
                 highPassInverseOrder = highPassInverseOrder,
+                inverseGainLimitDb = inverseGainLimitDb,
                 windowMs = windowMs,
                 filterGain = filterGain,
                 eqEnabled = eqEnabled,
@@ -1498,6 +1500,9 @@ fun OscopeApp(
                 },
                 onSetHighPassInverseCutoff = { stage, cutoff ->
                     audioViewModel.updateHighPassInverseCutoff(stage, cutoff)
+                },
+                onUpdateInverseGainLimitDb = {
+                    audioViewModel.updateInverseGainLimitDb(it)
                 },
                 onUpdateFilterGain = { audioViewModel.updateFilterGain(it) },
                 onUpdateTimeSlider = { audioViewModel.updateTimeSlider(it) },

@@ -56,7 +56,6 @@ import kotlin.math.tan
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.AudioTrack
-import androidx.media3.exoplayer.ExoPlayer
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaMuxer
@@ -71,7 +70,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         private const val KEY_WAVEFORM_PUBLISH_RATE_HZ = "waveform_publish_rate_hz"
         private const val KEY_CUSTOM_RECORDING_PATH = "custom_recording_path"
         private const val KEY_CUSTOM_RECORDING_TREE_URI = "custom_recording_tree_uri"
-        private const val KEY_PERSISTED_RECORDINGS_JSON = "persisted_recordings_json"
 
         // Global HP setting keys
         private const val KEY_GLOBAL_HP_ENABLED = "global_hp_enabled"
@@ -116,78 +114,22 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     private val settingsPrefs: SharedPreferences by lazy {
         getApplication<Application>().getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
     }
+    private val recordingCatalogStorage: RecordingCatalogStorage by lazy {
+        RecordingCatalogStorage(getApplication(), settingsPrefs)
+    }
 
-    // Simple JSON persistence for RecordedClip list
     private fun persistRecordingsToPrefs() {
-        try {
-            val list = _allRecordings.value
-            val arr = org.json.JSONArray()
-            for (c in list) {
-                val o = org.json.JSONObject()
-                o.put("id", c.id)
-                o.put("date", c.date)
-                o.put("duration", c.duration)
-                o.put("fileURL", c.fileURL)
-                if (c.customName != null) o.put("customName", c.customName)
-                if (c.deletedAt != null) o.put("deletedAt", c.deletedAt)
-                arr.put(o)
-            }
-            settingsPrefs.edit().putString(KEY_PERSISTED_RECORDINGS_JSON, arr.toString()).apply()
-        } catch (_: Throwable) {
-        }
+        recordingCatalogStorage.save(_allRecordings.value)
     }
 
     private fun restorePersistedRecordings() {
-        try {
-            val txt = settingsPrefs.getString(KEY_PERSISTED_RECORDINGS_JSON, null) ?: return
-            val arr = org.json.JSONArray(txt)
-            val list = ArrayList<RecordedClip>(arr.length())
-            val now = System.currentTimeMillis()
-            val thirtyDaysMs = 30L * 24 * 60 * 60 * 1000
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val id = o.optString("id", java.util.UUID.randomUUID().toString())
-                val date = o.optLong("date", System.currentTimeMillis())
-                val duration = o.optDouble("duration", 0.0)
-                val fileURL = o.optString("fileURL", "")
-                val customName = if (o.has("customName")) o.optString("customName", null) else null
-                val deletedAt =
-                    if (o.has("deletedAt")) o.optLong("deletedAt", -1L).let { if (it < 0L) null else it } else null
-                if (fileURL.isNotBlank()) {
-                    // 自动清除已删除超过30天的录音
-                    if (deletedAt != null && (now - deletedAt) > thirtyDaysMs) {
-                        deleteRecordingFile(fileURL)
-                        continue
-                    }
-                    list.add(
-                        RecordedClip(
-                            id = id,
-                            date = date,
-                            duration = duration,
-                            fileURL = fileURL,
-                            customName = customName,
-                            deletedAt = deletedAt
-                        )
-                    )
-                }
-            }
-            if (list.isNotEmpty()) _allRecordings.update { list }
-        } catch (_: Throwable) {
-        }
+        val recordings = recordingCatalogStorage.restore()
+        if (recordings.isNotEmpty()) _allRecordings.update { recordings }
     }
 
     /** 删除录音文件（如果存在） */
     private fun deleteRecordingFile(fileURL: String) {
-        try {
-            if (fileURL.startsWith("content://")) {
-                val app = getApplication<Application>()
-                app.contentResolver.delete(android.net.Uri.parse(fileURL), null, null)
-            } else {
-                val f = File(fileURL)
-                if (f.exists()) f.delete()
-            }
-        } catch (_: Throwable) {
-        }
+        recordingCatalogStorage.deleteFile(fileURL)
     }
 
     private val _publishRateOption = MutableStateFlow(PublishRateOption.HZ_20)
@@ -213,78 +155,15 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     // ===== Playback API (used by MainActivity) =====
     fun stopPlayback() {
-        playbackProgressJob?.cancel()
-        playbackProgressJob = null
-        try {
-            player?.stop()
-        } catch (_: Throwable) {
-        }
-        try {
-            player?.release()
-        } catch (_: Throwable) {
-        }
-        player = null
-        _playingId.value = null
-        _playbackPositionMs.value = 0L
-        _playbackDurationMs.value = 0L
-        _isSeeking.value = false
+        playbackController.stopPlayback()
     }
 
     fun playRecording(context: Context, clip: RecordedClip) {
-        // Stop existing playback if same id.
-        if (_isRecording.value) {
-            _engineError.value = "录音中无法播放"
-            return
-        }
-        // If already playing this clip, stop instead (toggle)
-        if (_playingId.value == clip.id) {
-            stopPlayback()
-            return
-        }
-        stopPlayback()
-        _playbackPositionMs.value = 0L
-        try {
-            val uri = if (clip.fileURL.startsWith("content://")) {
-                android.net.Uri.parse(clip.fileURL)
-            } else {
-                android.net.Uri.fromFile(java.io.File(clip.fileURL))
-            }
-            val exoPlayer = ExoPlayer.Builder(context).build()
-            val mediaItem = androidx.media3.common.MediaItem.fromUri(uri)
-            exoPlayer.setMediaItem(mediaItem)
-            exoPlayer.prepare()
-            exoPlayer.playWhenReady = true
-            exoPlayer.addListener(object : androidx.media3.common.Player.Listener {
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                        stopPlayback()
-                    }
-                }
-            })
-            player = exoPlayer
-            _playingId.value = clip.id
-            _playbackDurationMs.value = exoPlayer.duration.coerceAtLeast(0L)
-            _engineError.value = null
-
-            // Progress tracking
-            playbackProgressJob?.cancel()
-            playbackProgressJob = viewModelScope.launch(Dispatchers.Main) {
-                while (isActive) {
-                    val p = player
-                    if (p != null) {
-                        _playbackPositionMs.value = p.currentPosition
-                    }
-                    delay(50)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("AudioEngineVM", "playRecording failed", e)
-            _engineError.value = "播放失败：${e.localizedMessage}"
-        }
+        playbackController.playRecording(context, clip)
     }
 
     fun seekPlaybackTo(positionMs: Long) {
-        player?.seekTo(positionMs.coerceAtLeast(0L))
+        playbackController.seekPlaybackTo(positionMs)
     }
 
     /**
@@ -417,6 +296,9 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     val highPassInverseStageCutoffs: StateFlow<List<Float>> = _highPassInverseStageCutoffs.asStateFlow()
     private val _highPassInverseOrder = MutableStateFlow(1)
     val highPassInverseOrder: StateFlow<Int> = _highPassInverseOrder.asStateFlow()
+
+    private val _inverseGainLimitDb = MutableStateFlow(DEFAULT_INVERSE_GAIN_LIMIT_DB)
+    val inverseGainLimitDb: StateFlow<Float> = _inverseGainLimitDb.asStateFlow()
 
     // Global 1Hz high-pass setting (exposed in settings)
     private val _globalHighPassEnabled = MutableStateFlow(true)
@@ -873,22 +755,16 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     private var monitorTrack: AudioTrack? = null
 
-    @Volatile
-    private var player: ExoPlayer? = null
-    private val _playingId = MutableStateFlow<String?>(null)
-    val playingId: StateFlow<String?> = _playingId.asStateFlow()
-
-    // ===== Playback progress =====
-    private val _playbackPositionMs = MutableStateFlow(0L)
-    val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
-
-    private val _playbackDurationMs = MutableStateFlow(0L)
-    val playbackDurationMs: StateFlow<Long> = _playbackDurationMs.asStateFlow()
-
-    private val _isSeeking = MutableStateFlow(false)
-    val isSeeking: StateFlow<Boolean> = _isSeeking.asStateFlow()
-
-    private var playbackProgressJob: Job? = null
+    private val playbackController = Media3AudioPlaybackController(
+        scope = viewModelScope,
+        isRecording = { _isRecording.value },
+        reportError = { _engineError.value = it },
+    )
+    private val _playingId = playbackController.playingId
+    val playingId: StateFlow<String?> = _playingId
+    val playbackPositionMs: StateFlow<Long> = playbackController.playbackPositionMs
+    val playbackDurationMs: StateFlow<Long> = playbackController.playbackDurationMs
+    val isSeeking: StateFlow<Boolean> = playbackController.isSeeking
 
     // ===== Debug: track who last wrote key UI params (to diagnose 'value snaps back') =====
     private val _lastWindowWriteSource = MutableStateFlow("init")
@@ -980,6 +856,10 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     fun updateFilterGain(value: Float) {
         _filterGain.value = value
+    }
+
+    fun updateInverseGainLimitDb(valueDb: Float) {
+        _inverseGainLimitDb.value = clampInverseGainLimitDb(valueDb)
     }
 
     fun setTestSignalPreset(preset: TestSignalPreset) {
@@ -1429,6 +1309,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                             highPassInverseCutoffHz = highPassInverseCutoff.value,
                             highPassInverseOrder = highPassInverseOrder.value,
                             highPassInverseStageCutoffsHz = highPassInverseStageCutoffs.value,
+                            inverseGainLimitDb = inverseGainLimitDb.value,
                             filterGain = filterGain.value,
                             eqEnabled = eqEnabled.value,
                             eqBands = eqBands.value,
@@ -2041,6 +1922,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                             highPassInverseCutoffHz = highPassInverseCutoff.value,
                             highPassInverseOrder = highPassInverseOrder.value,
                             highPassInverseStageCutoffsHz = highPassInverseStageCutoffs.value,
+                            inverseGainLimitDb = inverseGainLimitDb.value,
                             filterGain = filterGain.value,
                             eqEnabled = eqEnabled.value,
                             eqBands = eqBands.value,
@@ -3230,54 +3112,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         writeLe32(dataBytes)
     }
 
-    // ===== Waveform downsample =====
-    private fun downsamplePeak(input: List<Float>, targetPoints: Int): List<Float> {
-        if (input.isEmpty()) return emptyList()
-        if (input.size <= targetPoints) return input
-
-        val bucketSize = input.size.toFloat() / targetPoints
-        val out = ArrayList<Float>(targetPoints)
-
-        for (i in 0 until targetPoints) {
-            val start = (i * bucketSize).toInt()
-            val end = min(((i + 1) * bucketSize).toInt(), input.size)
-            var peak = 0f
-            for (j in start until end) {
-                val v = input[j]
-                if (abs(v) > abs(peak)) peak = v
-            }
-            out.add(peak)
-        }
-        return out
-    }
-
-    private fun resampleLinearFloatArray(
-        input: FloatArray,
-        start: Int,
-        endExclusive: Int,
-        targetPoints: Int,
-    ): FloatArray {
-        val n = (endExclusive - start).coerceAtLeast(0)
-        if (n <= 0 || targetPoints <= 0) return floatArrayOf()
-        if (n == 1) return FloatArray(targetPoints) { input[start] }
-        if (targetPoints == 1) return floatArrayOf(input[start])
-
-        val out = FloatArray(targetPoints)
-        val lastSourceIndex = (n - 1).toFloat()
-        val lastTargetIndex = (targetPoints - 1).toFloat().coerceAtLeast(1f)
-        for (i in 0 until targetPoints) {
-            val pos = (i.toFloat() / lastTargetIndex) * lastSourceIndex
-            val base = pos.toInt().coerceIn(0, n - 1)
-            val next = (base + 1).coerceAtMost(n - 1)
-            val frac = pos - base.toFloat()
-            val a = input[start + base]
-            val b = input[start + next]
-            out[i] = a + (b - a) * frac
-        }
-        return out
-    }
-
-    // ===== Filters (exact order using 1st-order + biquad cascades) =====
     private fun applyFiltersBiquad(
         input: List<Float>,
         sampleRate: Int,
@@ -3297,14 +3131,20 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         val nyquist = (sampleRate / 2f) - 1f
+        val inverseGainCeilingDb = softCapInverseGainDb(
+            Float.POSITIVE_INFINITY,
+            _inverseGainLimitDb.value,
+        )
 
         // Match the realtime path: DC → HP inverse → HP → LP inverse → LP → EQ.
         if (_highPassInverseEnabled.value) {
-            repeat(_highPassInverseOrder.value.coerceIn(1, 8)) { stage ->
+            val order = _highPassInverseOrder.value.coerceIn(1, 8)
+            val stageGainCeilingDb = inverseGainCeilingDb / order
+            repeat(order) { stage ->
                 val fc = _highPassInverseStageCutoffs.value
                     .getOrElse(stage) { _highPassInverseCutoff.value }
                     .coerceIn(5f, nyquist)
-                out = biquadProcess(out, rtDesignRCHighPassInverse(sampleRate, fc))
+                out = biquadProcess(out, rtDesignRCHighPassInverse(sampleRate, fc, stageGainCeilingDb))
             }
         }
 
@@ -3319,11 +3159,13 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         if (_lowPassInverseEnabled.value) {
-            repeat(_lowPassInverseOrder.value.coerceIn(1, 8)) { stage ->
+            val order = _lowPassInverseOrder.value.coerceIn(1, 8)
+            val stageGainCeilingDb = inverseGainCeilingDb / order
+            repeat(order) { stage ->
                 val fc = _lowPassInverseStageCutoffs.value
                     .getOrElse(stage) { _lowPassInverseCutoff.value }
                     .coerceIn(5f, nyquist)
-                out = biquadProcess(out, rtDesignRCLowPassInverse(sampleRate, fc))
+                out = biquadProcess(out, rtDesignRCLowPassInverse(sampleRate, fc, stageGainCeilingDb))
             }
         }
 
@@ -3359,213 +3201,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         return out.map { it * gain }
     }
 
-    private fun firstOrderLowPass(input: List<Float>, sampleRate: Int, cutoffHz: Float): List<Float> {
-        if (input.isEmpty()) return emptyList()
-        // Pre-warped bilinear transform of an analog RC low-pass.  This keeps
-        // the digital response at -3 dB exactly at cutoffHz for every stage.
-        val k = tustinRcK(sampleRate, cutoffHz)
-        val b = k / (1f + k)
-        val a1 = (k - 1f) / (1f + k)
-
-        val out = ArrayList<Float>(input.size)
-        var y = 0f
-        var xPrev = 0f
-        for (x in input) {
-            y = b * (x + xPrev) - a1 * y
-            out.add(y)
-            xPrev = x
-        }
-        return out
-    }
-
-    private fun firstOrderHighPass(input: List<Float>, sampleRate: Int, cutoffHz: Float): List<Float> {
-        if (input.isEmpty()) return emptyList()
-        // Pre-warped bilinear transform of an analog RC high-pass.  This keeps
-        // the digital response at -3 dB exactly at cutoffHz for every stage.
-        val k = tustinRcK(sampleRate, cutoffHz)
-        val b = 1f / (1f + k)
-        val a1 = (k - 1f) / (1f + k)
-
-        val out = ArrayList<Float>(input.size)
-        var y = 0f
-        var xPrev = 0f
-        for (x in input) {
-            y = b * (x - xPrev) - a1 * y
-            out.add(y)
-            xPrev = x
-        }
-        return out
-    }
-
-    private fun biquadProcess(input: List<Float>, biquad: Biquad): List<Float> {
-        val out = ArrayList<Float>(input.size)
-        var x1 = 0f
-        var x2 = 0f
-        var y1 = 0f
-        var y2 = 0f
-        for (x0 in input) {
-            val y0 = biquad.b0 * x0 + biquad.b1 * x1 + biquad.b2 * x2 - biquad.a1 * y1 - biquad.a2 * y2
-            out.add(y0)
-            x2 = x1
-            x1 = x0
-            y2 = y1
-            y1 = y0
-        }
-        return out
-    }
-
-    private fun biquadProcess(input: List<Float>, biquad: RtBiquad): List<Float> {
-        val out = ArrayList<Float>(input.size)
-        var z1 = 0f
-        var z2 = 0f
-        for (x in input) {
-            val yRaw = biquad.b0 * x + z1
-            val y = if (yRaw.isFinite()) yRaw else 0f
-            z1 = biquad.b1 * x - biquad.a1 * y + z2
-            z2 = biquad.b2 * x - biquad.a2 * y
-            if (!z1.isFinite() || !z2.isFinite()) {
-                z1 = 0f
-                z2 = 0f
-            }
-            out.add(y)
-        }
-        return out
-    }
-
-    private data class Biquad(val b0: Float, val b1: Float, val b2: Float, val a1: Float, val a2: Float)
-
-    private fun designLowPass(sampleRate: Int, cutoffHz: Float, q: Float): Biquad {
-        val w0 = (2f * PI.toFloat() * cutoffHz) / sampleRate
-        val cosW0 = cos(w0)
-        val sinW0 = sin(w0)
-        val alpha = sinW0 / (2f * q)
-
-        val b0 = (1f - cosW0) / 2f
-        val b1 = 1f - cosW0
-        val b2 = (1f - cosW0) / 2f
-        val a0 = 1f + alpha
-        val a1 = -2f * cosW0
-        val a2 = 1f - alpha
-
-        return Biquad(
-            b0 = b0 / a0,
-            b1 = b1 / a0,
-            b2 = b2 / a0,
-            a1 = a1 / a0,
-            a2 = a2 / a0
-        )
-    }
-
-    private fun designHighPass(sampleRate: Int, cutoffHz: Float, q: Float): Biquad {
-        val w0 = (2f * PI.toFloat() * cutoffHz) / sampleRate
-        val cosW0 = cos(w0)
-        val sinW0 = sin(w0)
-        val alpha = sinW0 / (2f * q)
-
-        val b0 = (1f + cosW0) / 2f
-        val b1 = -(1f + cosW0)
-        val b2 = (1f + cosW0) / 2f
-        val a0 = 1f + alpha
-        val a1 = -2f * cosW0
-        val a2 = 1f - alpha
-
-        return Biquad(
-            b0 = b0 / a0,
-            b1 = b1 / a0,
-            b2 = b2 / a0,
-            a1 = a1 / a0,
-            a2 = a2 / a0
-        )
-    }
-
-    /**
-     * RBJ Audio EQ Cookbook: Peaking EQ
-     * gainDb: positive boosts, negative cuts
-     */
-    private fun designPeakingEq(sampleRate: Int, centerHz: Float, q: Float, gainDb: Float): Biquad {
-        val w0 = (2f * PI.toFloat() * centerHz) / sampleRate
-        val cosW0 = cos(w0)
-        val sinW0 = sin(w0)
-        val a = 10f.pow(gainDb / 40f) // sqrt(10^(dBgain/20))
-        val alpha = sinW0 / (2f * q)
-
-        val b0 = 1f + alpha * a
-        val b1 = -2f * cosW0
-        val b2 = 1f - alpha * a
-        val a0 = 1f + alpha / a
-        val a1 = -2f * cosW0
-        val a2 = 1f - alpha / a
-
-        return Biquad(
-            b0 = b0 / a0,
-            b1 = b1 / a0,
-            b2 = b2 / a0,
-            a1 = a1 / a0,
-            a2 = a2 / a0
-        )
-    }
-
-    /**
-     * RBJ Audio EQ Cookbook: Low Shelf
-     * slope: use q parameter as shelf slope (S). Typical 0.5..1.0.
-     */
-    private fun designLowShelf(sampleRate: Int, centerHz: Float, slope: Float, gainDb: Float): Biquad {
-        val w0 = (2f * PI.toFloat() * centerHz) / sampleRate
-        val cosW0 = cos(w0)
-        val sinW0 = sin(w0)
-        val a = 10f.pow(gainDb / 40f)
-        val s = safeShelfSlope(slope, gainDb)
-
-        val alphaTerm = max((a + 1f / a) * (1f / s - 1f) + 2f, 0f)
-        val alpha = sinW0 / 2f * sqrt(alphaTerm)
-        val twoSqrtAAlpha = 2f * sqrt(a) * alpha
-
-        val b0 = a * ((a + 1f) - (a - 1f) * cosW0 + twoSqrtAAlpha)
-        val b1 = 2f * a * ((a - 1f) - (a + 1f) * cosW0)
-        val b2 = a * ((a + 1f) - (a - 1f) * cosW0 - twoSqrtAAlpha)
-        val a0 = (a + 1f) + (a - 1f) * cosW0 + twoSqrtAAlpha
-        val a1 = -2f * ((a - 1f) + (a + 1f) * cosW0)
-        val a2 = (a + 1f) + (a - 1f) * cosW0 - twoSqrtAAlpha
-
-        return Biquad(
-            b0 = b0 / a0,
-            b1 = b1 / a0,
-            b2 = b2 / a0,
-            a1 = a1 / a0,
-            a2 = a2 / a0
-        )
-    }
-
-    /**
-     * RBJ Audio EQ Cookbook: High Shelf
-     * slope: use q parameter as shelf slope (S). Typical 0.5..1.0.
-     */
-    private fun designHighShelf(sampleRate: Int, centerHz: Float, slope: Float, gainDb: Float): Biquad {
-        val w0 = (2f * PI.toFloat() * centerHz) / sampleRate
-        val cosW0 = cos(w0)
-        val sinW0 = sin(w0)
-        val a = 10f.pow(gainDb / 40f)
-        val s = safeShelfSlope(slope, gainDb)
-
-        val alphaTerm = max((a + 1f / a) * (1f / s - 1f) + 2f, 0f)
-        val alpha = sinW0 / 2f * sqrt(alphaTerm)
-        val twoSqrtAAlpha = 2f * sqrt(a) * alpha
-
-        val b0 = a * ((a + 1f) + (a - 1f) * cosW0 + twoSqrtAAlpha)
-        val b1 = -2f * a * ((a - 1f) + (a + 1f) * cosW0)
-        val b2 = a * ((a + 1f) + (a - 1f) * cosW0 - twoSqrtAAlpha)
-        val a0 = (a + 1f) - (a - 1f) * cosW0 + twoSqrtAAlpha
-        val a1 = 2f * ((a - 1f) - (a + 1f) * cosW0)
-        val a2 = (a + 1f) - (a - 1f) * cosW0 - twoSqrtAAlpha
-
-        return Biquad(
-            b0 = b0 / a0,
-            b1 = b1 / a0,
-            b2 = b2 / a0,
-            a1 = a1 / a0,
-            a2 = a2 / a0
-        )
-    }
 
     fun toggleMonitoring() {
         if (!_isRunning.value && !_useImportedSignal.value) return
@@ -3674,7 +3309,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         return FilterPreset(
-            schemaVersion = 3,
+            schemaVersion = 4,
             name = name,
             lowPassEnabled = _lowPassEnabled.value,
             lowPassCutoffHz = _lowPassCutoff.value,
@@ -3692,6 +3327,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             highPassInverseCutoffHz = _highPassInverseCutoff.value,
             highPassInverseOrder = _highPassInverseOrder.value,
             highPassInverseStageCutoffsHz = _highPassInverseStageCutoffs.value.take(_highPassInverseOrder.value),
+            inverseGainLimitDb = _inverseGainLimitDb.value,
             filterGain = _filterGain.value,
             windowMs = _windowMs.value,
             ampScale = _ampScale.value,
@@ -3747,6 +3383,8 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         )
         _highPassInverseCutoff.value = _highPassInverseStageCutoffs.value.first()
 
+        _inverseGainLimitDb.value = clampInverseGainLimitDb(preset.inverseGainLimitDb)
+
         _filterGain.value = preset.filterGain.coerceIn(0.1f, 100f)
 
         _lastWindowWriteSource.value = "applyPreset"
@@ -3800,6 +3438,8 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         _highPassInverseStageCutoffs.value = List(8) { 20f }
         _highPassInverseOrder.value = 1
 
+        _inverseGainLimitDb.value = DEFAULT_INVERSE_GAIN_LIMIT_DB
+
         _filterGain.value = 1f
 
         _lastWindowWriteSource.value = "resetDefault"
@@ -3815,593 +3455,4 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     init {
         // no-op
     }
-}
-
-// ===== Lightweight realtime biquad (no boxing/alloc) for monitor+record path =====
-internal data class RtBiquad(val b0: Float, val b1: Float, val b2: Float, val a1: Float, val a2: Float)
-
-// RBJ shelf filter's S has a gain-dependent stability limit. Clamp to avoid negative sqrt term.
-private fun safeShelfSlope(rawSlope: Float, gainDb: Float): Float {
-    val s = rawSlope.coerceIn(0.1f, 18f)
-    val a = 10f.pow(gainDb / 40f)
-    val t = a + 1f / a // >= 2
-    val denom = t - 2f
-    if (denom <= 1e-6f) return s // near 0 dB, practical limit tends to infinity
-    val sMax = (t / denom).coerceAtLeast(0.1f)
-    return s.coerceAtMost(sMax)
-}
-
-private fun rtDesignLowPass(sampleRate: Int, cutoffHz: Float, q: Float = 1f / kotlin.math.sqrt(2f)): RtBiquad {
-    val w0 = (2f * kotlin.math.PI.toFloat() * cutoffHz) / sampleRate
-    val cosW0 = kotlin.math.cos(w0)
-    val sinW0 = kotlin.math.sin(w0)
-    val alpha = sinW0 / (2f * q)
-
-    val b0 = (1f - cosW0) / 2f
-    val b1 = 1f - cosW0
-    val b2 = (1f - cosW0) / 2f
-    val a0 = 1f + alpha
-    val a1 = -2f * cosW0
-    val a2 = 1f - alpha
-
-    return RtBiquad(
-        b0 = b0 / a0,
-        b1 = b1 / a0,
-        b2 = b2 / a0,
-        a1 = a1 / a0,
-        a2 = a2 / a0
-    )
-}
-
-private fun rtDesignHighPass(sampleRate: Int, cutoffHz: Float, q: Float = 1f / kotlin.math.sqrt(2f)): RtBiquad {
-    val w0 = (2f * kotlin.math.PI.toFloat() * cutoffHz) / sampleRate
-    val cosW0 = kotlin.math.cos(w0)
-    val sinW0 = kotlin.math.sin(w0)
-    val alpha = sinW0 / (2f * q)
-
-    val b0 = (1f + cosW0) / 2f
-    val b1 = -(1f + cosW0)
-    val b2 = (1f + cosW0) / 2f
-    val a0 = 1f + alpha
-    val a1 = -2f * cosW0
-    val a2 = 1f - alpha
-
-    return RtBiquad(
-        b0 = b0 / a0,
-        b1 = b1 / a0,
-        b2 = b2 / a0,
-        a1 = a1 / a0,
-        a2 = a2 / a0
-    )
-}
-
-private fun rtDesignPeakingEq(sampleRate: Int, centerHz: Float, q: Float, gainDb: Float): RtBiquad {
-    val w0 = (2f * kotlin.math.PI.toFloat() * centerHz) / sampleRate
-    val cosW0 = kotlin.math.cos(w0)
-    val sinW0 = kotlin.math.sin(w0)
-    val a = 10f.pow(gainDb / 40f)
-    val alpha = sinW0 / (2f * q)
-
-    val b0 = 1f + alpha * a
-    val b1 = -2f * cosW0
-    val b2 = 1f - alpha * a
-    val a0 = 1f + alpha / a
-    val a1 = -2f * cosW0
-    val a2 = 1f - alpha / a
-
-    return RtBiquad(
-        b0 = b0 / a0,
-        b1 = b1 / a0,
-        b2 = b2 / a0,
-        a1 = a1 / a0,
-        a2 = a2 / a0
-    )
-}
-
-private fun rtDesignLowShelf(sampleRate: Int, centerHz: Float, slope: Float, gainDb: Float): RtBiquad {
-    val w0 = (2f * kotlin.math.PI.toFloat() * centerHz) / sampleRate
-    val cosW0 = kotlin.math.cos(w0)
-    val sinW0 = kotlin.math.sin(w0)
-    val a = 10f.pow(gainDb / 40f)
-    val s = safeShelfSlope(slope, gainDb)
-
-    val alphaTerm = max((a + 1f / a) * (1f / s - 1f) + 2f, 0f)
-    val alpha = sinW0 / 2f * kotlin.math.sqrt(alphaTerm)
-    val twoSqrtAAlpha = 2f * kotlin.math.sqrt(a) * alpha
-
-    val b0 = a * ((a + 1f) - (a - 1f) * cosW0 + twoSqrtAAlpha)
-    val b1 = 2f * a * ((a - 1f) - (a + 1f) * cosW0)
-    val b2 = a * ((a + 1f) - (a - 1f) * cosW0 - twoSqrtAAlpha)
-    val a0 = (a + 1f) + (a - 1f) * cosW0 + twoSqrtAAlpha
-    val a1 = -2f * ((a - 1f) + (a + 1f) * cosW0)
-    val a2 = (a + 1f) + (a - 1f) * cosW0 - twoSqrtAAlpha
-
-    return RtBiquad(
-        b0 = b0 / a0,
-        b1 = b1 / a0,
-        b2 = b2 / a0,
-        a1 = a1 / a0,
-        a2 = a2 / a0
-    )
-}
-
-private fun rtDesignHighShelf(sampleRate: Int, centerHz: Float, slope: Float, gainDb: Float): RtBiquad {
-    val w0 = (2f * kotlin.math.PI.toFloat() * centerHz) / sampleRate
-    val cosW0 = kotlin.math.cos(w0)
-    val sinW0 = kotlin.math.sin(w0)
-    val a = 10f.pow(gainDb / 40f)
-    val s = safeShelfSlope(slope, gainDb)
-
-    val alphaTerm = max((a + 1f / a) * (1f / s - 1f) + 2f, 0f)
-    val alpha = sinW0 / 2f * kotlin.math.sqrt(alphaTerm)
-    val twoSqrtAAlpha = 2f * kotlin.math.sqrt(a) * alpha
-
-    val b0 = a * ((a + 1f) + (a - 1f) * cosW0 + twoSqrtAAlpha)
-    val b1 = -2f * a * ((a - 1f) + (a + 1f) * cosW0)
-    val b2 = a * ((a + 1f) + (a - 1f) * cosW0 - twoSqrtAAlpha)
-    val a0 = (a + 1f) - (a - 1f) * cosW0 + twoSqrtAAlpha
-    val a1 = 2f * ((a - 1f) - (a + 1f) * cosW0)
-    val a2 = (a + 1f) - (a - 1f) * cosW0 - twoSqrtAAlpha
-
-    return RtBiquad(
-        b0 = b0 / a0,
-        b1 = b1 / a0,
-        b2 = b2 / a0,
-        a1 = a1 / a0,
-        a2 = a2 / a0
-    )
-}
-
-private class RtBiquadCascade(private var sampleRate: Int) {
-    private var lpCoefs: List<RtBiquad> = emptyList()
-    private var hpCoefs: List<RtBiquad> = emptyList()
-    private var lpInverseCoefs: List<RtBiquad> = emptyList()
-    private var hpInverseCoefs: List<RtBiquad> = emptyList()
-
-    // EQ
-    private var eqCoefs: List<RtBiquad> = emptyList()
-    private var filterGain: Float = 1f
-
-    // Global unconditional 1 Hz high-pass (one 1st-order RC stage).
-    // This ensures a consistent baseline HP filtering regardless of user-enabled filters.
-    private var globalHpCoef: RtBiquad = rtDesignRCHighPass(sampleRate, 1f)
-    private var globalHpZ1: Float = 0f
-    private var globalHpZ2: Float = 0f
-
-    // Direct Form II Transposed states
-    // Need states per stage.
-    // lpZ1[stage], lpZ2[stage]
-    private var lpZ1 = FloatArray(0)
-    private var lpZ2 = FloatArray(0)
-    private var hpZ1 = FloatArray(0)
-    private var hpZ2 = FloatArray(0)
-    private var lpInverseZ1 = FloatArray(0)
-    private var lpInverseZ2 = FloatArray(0)
-    private var hpInverseZ1 = FloatArray(0)
-    private var hpInverseZ2 = FloatArray(0)
-
-    // EQ states: one pair of z1/z2 per band. Max supported is arbitrary but we use arrays.
-    private var eqZ1 = FloatArray(0)
-    private var eqZ2 = FloatArray(0)
-
-    private var lastLpEnabled = false
-    private var lastHpEnabled = false
-    private var lastLpCutoffs: List<Float> = emptyList()
-    private var lastHpCutoffs: List<Float> = emptyList()
-    private var lastLpOrder = -1
-    private var lastHpOrder = -1
-    private var lastLpInverseCutoffs: List<Float> = emptyList()
-    private var lastHpInverseCutoffs: List<Float> = emptyList()
-    private var lastLpInverseOrder = -1
-    private var lastHpInverseOrder = -1
-    private var lastLpInverseEnabled = false
-    private var lastHpInverseEnabled = false
-
-    private var lastEqEnabled = false
-    private var lastFilterGain = -1f
-
-    // Store last bands list to avoid unnecessary recalc (assuming immutable list replacement)
-    private var lastEqBands: List<AudioEngineViewModel.EqBand>? = null
-    private var lastGlobalHpEnabled: Boolean = true
-    private var lastGlobalHpCutoff: Float = 1f
-
-    fun update(
-        sampleRate: Int,
-        lowPassEnabled: Boolean,
-        lowPassCutoffHz: Float,
-        lowPassOrder: Int,
-        lowPassStageCutoffsHz: List<Float>,
-        highPassEnabled: Boolean,
-        highPassCutoffHz: Float,
-        highPassOrder: Int,
-        highPassStageCutoffsHz: List<Float>,
-        lowPassInverseEnabled: Boolean,
-        lowPassInverseCutoffHz: Float,
-        lowPassInverseOrder: Int,
-        lowPassInverseStageCutoffsHz: List<Float>,
-        highPassInverseEnabled: Boolean,
-        highPassInverseCutoffHz: Float,
-        highPassInverseOrder: Int,
-        highPassInverseStageCutoffsHz: List<Float>,
-        filterGain: Float,
-        eqEnabled: Boolean,
-        eqBands: List<AudioEngineViewModel.EqBand>,
-        globalHighPassEnabled: Boolean,
-        globalHighPassCutoffHz: Float,
-    ) {
-        var eqChanged = false
-        if (this.sampleRate != sampleRate) {
-            this.sampleRate = sampleRate
-            resetState()
-            lastLpCutoffs = emptyList()
-            lastHpCutoffs = emptyList()
-            lastLpInverseCutoffs = emptyList()
-            lastHpInverseCutoffs = emptyList()
-            lastFilterGain = -1f
-            lastEqBands = null
-            eqChanged = true
-            // Recompute global HP coef for new sample rate using last known cutoff
-            globalHpCoef = rtDesignRCHighPass(this.sampleRate, lastGlobalHpCutoff)
-        }
-
-        // If global HP params changed, update coefficient
-        if (globalHighPassEnabled != lastGlobalHpEnabled || globalHighPassCutoffHz != lastGlobalHpCutoff) {
-            lastGlobalHpEnabled = globalHighPassEnabled
-            lastGlobalHpCutoff = globalHighPassCutoffHz.coerceAtLeast(0.1f)
-            globalHpCoef = rtDesignRCHighPass(this.sampleRate, lastGlobalHpCutoff)
-        }
-
-        val lpOrder = lowPassOrder.coerceIn(1, 8)
-        val effectiveLpCutoffs = List(lpOrder) { stage ->
-            lowPassStageCutoffsHz.getOrElse(stage) { lowPassCutoffHz }
-                .coerceIn(5f, sampleRate / 2f - 1f)
-        }
-        if (lowPassEnabled != lastLpEnabled ||
-            (lowPassEnabled && (effectiveLpCutoffs != lastLpCutoffs || lowPassOrder != lastLpOrder))
-        ) {
-            if (lowPassEnabled) {
-                lpCoefs = effectiveLpCutoffs.map { cutoff ->
-                    rtDesignRCLowPass(sampleRate, cutoff)
-                }
-                if (lpZ1.size < lpOrder) {
-                    lpZ1 = FloatArray(lpOrder)
-                    lpZ2 = FloatArray(lpOrder)
-                }
-            } else {
-                lpCoefs = emptyList()
-            }
-            lastLpEnabled = lowPassEnabled
-            lastLpCutoffs = effectiveLpCutoffs
-            lastLpOrder = lowPassOrder
-        }
-
-        val hpOrder = highPassOrder.coerceIn(1, 8)
-        val effectiveHpCutoffs = List(hpOrder) { stage ->
-            highPassStageCutoffsHz.getOrElse(stage) { highPassCutoffHz }
-                .coerceIn(5f, sampleRate / 2f - 1f)
-        }
-        if (highPassEnabled != lastHpEnabled ||
-            (highPassEnabled && (effectiveHpCutoffs != lastHpCutoffs || highPassOrder != lastHpOrder))
-        ) {
-            if (highPassEnabled) {
-                hpCoefs = effectiveHpCutoffs.map { cutoff ->
-                    rtDesignRCHighPass(sampleRate, cutoff)
-                }
-                if (hpZ1.size < hpOrder) {
-                    hpZ1 = FloatArray(hpOrder)
-                    hpZ2 = FloatArray(hpOrder)
-                }
-            } else {
-                hpCoefs = emptyList()
-            }
-            lastHpEnabled = highPassEnabled
-            lastHpCutoffs = effectiveHpCutoffs
-            lastHpOrder = highPassOrder
-        }
-
-        val lpInverseOrder = lowPassInverseOrder.coerceIn(1, 8)
-        val effectiveLpInverseCutoffs = List(lpInverseOrder) { stage ->
-            lowPassInverseStageCutoffsHz.getOrElse(stage) { lowPassInverseCutoffHz }
-                .coerceIn(5f, sampleRate / 2f - 1f)
-        }
-        if (lowPassInverseEnabled != lastLpInverseEnabled ||
-            (lowPassInverseEnabled && (
-                effectiveLpInverseCutoffs != lastLpInverseCutoffs ||
-                    lowPassInverseOrder != lastLpInverseOrder
-                ))
-        ) {
-            if (lowPassInverseEnabled) {
-                lpInverseCoefs = effectiveLpInverseCutoffs.map { cutoff ->
-                    rtDesignRCLowPassInverse(sampleRate, cutoff)
-                }
-                if (lpInverseZ1.size < lpInverseOrder) {
-                    lpInverseZ1 = FloatArray(lpInverseOrder)
-                    lpInverseZ2 = FloatArray(lpInverseOrder)
-                }
-            } else {
-                lpInverseCoefs = emptyList()
-            }
-            lastLpInverseEnabled = lowPassInverseEnabled
-            lastLpInverseCutoffs = effectiveLpInverseCutoffs
-            lastLpInverseOrder = lowPassInverseOrder
-        }
-
-        val hpInverseOrder = highPassInverseOrder.coerceIn(1, 8)
-        val effectiveHpInverseCutoffs = List(hpInverseOrder) { stage ->
-            highPassInverseStageCutoffsHz.getOrElse(stage) { highPassInverseCutoffHz }
-                .coerceIn(5f, sampleRate / 2f - 1f)
-        }
-        if (highPassInverseEnabled != lastHpInverseEnabled ||
-            (highPassInverseEnabled && (
-                effectiveHpInverseCutoffs != lastHpInverseCutoffs ||
-                    highPassInverseOrder != lastHpInverseOrder
-                ))
-        ) {
-            if (highPassInverseEnabled) {
-                hpInverseCoefs = effectiveHpInverseCutoffs.map { cutoff ->
-                    rtDesignRCHighPassInverse(sampleRate, cutoff)
-                }
-                if (hpInverseZ1.size < hpInverseOrder) {
-                    hpInverseZ1 = FloatArray(hpInverseOrder)
-                    hpInverseZ2 = FloatArray(hpInverseOrder)
-                }
-            } else {
-                hpInverseCoefs = emptyList()
-            }
-            lastHpInverseEnabled = highPassInverseEnabled
-            lastHpInverseCutoffs = effectiveHpInverseCutoffs
-            lastHpInverseOrder = highPassInverseOrder
-        }
-
-        this.filterGain = filterGain
-
-        // Recompute EQ coefficients if needed
-        if (eqChanged || eqEnabled != lastEqEnabled || eqBands != lastEqBands) {
-            lastEqEnabled = eqEnabled
-            lastEqBands = eqBands
-
-            if (eqEnabled && eqBands.isNotEmpty()) {
-                val active = eqBands.filter { it.enabled }
-                eqCoefs = active.map { b ->
-                    val fc = b.freqHz.coerceIn(5f, sampleRate / 2f - 1f)
-                    val g = b.gainDb
-                    val qOrSlope = AudioEngineViewModel.clampEqQForBand(b.type, g, b.q)
-                    when (b.type) {
-                        AudioEngineViewModel.EqBandType.PEAK -> rtDesignPeakingEq(sampleRate, fc, qOrSlope, g)
-                        AudioEngineViewModel.EqBandType.LOW_SHELF -> rtDesignLowShelf(sampleRate, fc, qOrSlope, g)
-                        AudioEngineViewModel.EqBandType.HIGH_SHELF -> rtDesignHighShelf(sampleRate, fc, qOrSlope, g)
-                    }
-                }
-                // Resize state arrays if needed (preserve old states where possible?)
-                // Simpler to just resize. If size grows, new slots are 0.
-                if (eqZ1.size < eqCoefs.size) {
-                    eqZ1 = FloatArray(eqCoefs.size)
-                    eqZ2 = FloatArray(eqCoefs.size)
-                }
-                // If size shrinks, we just use the first N slots. old states in e.g. slot 0 might not match slot 0's new band
-                // but transient artifact is acceptable for realtime slider dragging.
-            } else {
-                eqCoefs = emptyList()
-            }
-        }
-    }
-
-    fun resetState() {
-        lpZ1.fill(0f); lpZ2.fill(0f)
-        hpZ1.fill(0f); hpZ2.fill(0f)
-        lpInverseZ1.fill(0f); lpInverseZ2.fill(0f)
-        hpInverseZ1.fill(0f); hpInverseZ2.fill(0f)
-        eqZ1.fill(0f)
-        eqZ2.fill(0f)
-        globalHpZ1 = 0f
-        globalHpZ2 = 0f
-    }
-
-    private fun processStages(
-        output: FloatArray,
-        n: Int,
-        coefs: List<RtBiquad>,
-        statesZ1: FloatArray,
-        statesZ2: FloatArray,
-    ) {
-        for (stage in coefs.indices) {
-            val c = coefs[stage]
-            var z1 = statesZ1[stage]
-            var z2 = statesZ2[stage]
-            for (i in 0 until n) {
-                val x = output[i]
-                val yRaw = c.b0 * x + z1
-                val y = if (yRaw.isFinite()) yRaw else 0f
-                z1 = c.b1 * x - c.a1 * y + z2
-                z2 = c.b2 * x - c.a2 * y
-                if (!z1.isFinite() || !z2.isFinite()) {
-                    z1 = 0f
-                    z2 = 0f
-                }
-                output[i] = y
-            }
-            statesZ1[stage] = z1
-            statesZ2[stage] = z2
-        }
-    }
-
-    fun process(input: FloatArray, output: FloatArray, n: Int) {
-        if (n <= 0) return
-
-        if (input !== output) {
-            System.arraycopy(input, 0, output, 0, n)
-        }
-
-        // Apply global HP first if enabled
-        if (lastGlobalHpEnabled) {
-            val c = globalHpCoef
-            var z1 = globalHpZ1
-            var z2 = globalHpZ2
-            for (i in 0 until n) {
-                val x = output[i]
-                val yRaw = c.b0 * x + z1
-                val y = if (yRaw.isFinite()) yRaw else 0f
-                z1 = c.b1 * x - c.a1 * y + z2
-                z2 = c.b2 * x - c.a2 * y
-                if (!z1.isFinite() || !z2.isFinite()) {
-                    z1 = 0f
-                    z2 = 0f
-                }
-                output[i] = y
-            }
-            globalHpZ1 = z1
-            globalHpZ2 = z2
-        }
-
-        // DC → HP inverse → HP → LP inverse → LP → EQ, matching the iOS project.
-        processStages(output, n, hpInverseCoefs, hpInverseZ1, hpInverseZ2)
-
-        // High Pass
-        val hp = hpCoefs
-        for (stage in hp.indices) {
-            val c = hp[stage]
-            var z1 = hpZ1[stage]
-            var z2 = hpZ2[stage]
-            for (i in 0 until n) {
-                val x = output[i]
-                val yRaw = c.b0 * x + z1
-                val y = if (yRaw.isFinite()) yRaw else 0f
-                z1 = c.b1 * x - c.a1 * y + z2
-                z2 = c.b2 * x - c.a2 * y
-                if (!z1.isFinite() || !z2.isFinite()) {
-                    z1 = 0f
-                    z2 = 0f
-                }
-                output[i] = y
-            }
-            hpZ1[stage] = z1
-            hpZ2[stage] = z2
-        }
-
-        processStages(output, n, lpInverseCoefs, lpInverseZ1, lpInverseZ2)
-
-        // Low Pass
-        val lp = lpCoefs
-        for (stage in lp.indices) {
-            val c = lp[stage]
-            var z1 = lpZ1[stage]
-            var z2 = lpZ2[stage]
-            for (i in 0 until n) {
-                val x = output[i]
-                val yRaw = c.b0 * x + z1
-                val y = if (yRaw.isFinite()) yRaw else 0f
-                z1 = c.b1 * x - c.a1 * y + z2
-                z2 = c.b2 * x - c.a2 * y
-                if (!z1.isFinite() || !z2.isFinite()) {
-                    z1 = 0f
-                    z2 = 0f
-                }
-                output[i] = y
-            }
-            lpZ1[stage] = z1
-            lpZ2[stage] = z2
-        }
-
-        // EQ Bands
-        val bands = eqCoefs
-        val count = bands.size
-        for (bIdx in 0 until count) {
-            val c = bands[bIdx]
-            var z1 = eqZ1[bIdx]
-            var z2 = eqZ2[bIdx]
-            for (i in 0 until n) {
-                val x = output[i]
-                val yRaw = c.b0 * x + z1
-                val y = if (yRaw.isFinite()) yRaw else 0f
-                z1 = c.b1 * x - c.a1 * y + z2
-                z2 = c.b2 * x - c.a2 * y
-                if (!z1.isFinite() || !z2.isFinite()) {
-                    z1 = 0f
-                    z2 = 0f
-                }
-                output[i] = y
-            }
-            eqZ1[bIdx] = z1
-            eqZ2[bIdx] = z2
-        }
-
-        // Gain
-        if (filterGain != 1f) {
-            val g = filterGain
-            for (i in 0 until n) {
-                output[i] *= g
-            }
-        }
-    }
-}
-
-
-internal fun rtDesignRCLowPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
-    // Pre-warped Tustin transform.  Unlike the previous Backward Euler
-    // approximation, a single stage is exactly -3 dB at cutoffHz.
-    val k = tustinRcK(sampleRate, cutoffHz)
-    val denominator = 1f + k
-    return RtBiquad(
-        b0 = k / denominator,
-        b1 = k / denominator,
-        b2 = 0f,
-        a1 = (k - 1f) / denominator,
-        a2 = 0f
-    )
-}
-
-internal fun rtDesignRCHighPass(sampleRate: Int, cutoffHz: Float): RtBiquad {
-    // Pre-warped Tustin transform.  A single stage is exactly -3 dB at
-    // cutoffHz and retains unity gain at Nyquist.
-    val k = tustinRcK(sampleRate, cutoffHz)
-    val denominator = 1f + k
-    return RtBiquad(
-        b0 = 1f / denominator,
-        b1 = -1f / denominator,
-        b2 = 0f,
-        a1 = (k - 1f) / denominator,
-        a2 = 0f
-    )
-}
-
-internal const val LOW_PASS_PROCESSING_MAX_HZ = 50_000f
-
-internal fun safeLowPassCutoffHz(value: Float, minimumHz: Float): Float =
-    value.coerceIn(minimumHz, LOW_PASS_PROCESSING_MAX_HZ)
-
-private const val RC_INVERSE_POLE_RADIUS = 0.9999f
-
-internal fun rtDesignRCLowPassInverse(sampleRate: Int, cutoffHz: Float): RtBiquad {
-    val k = tustinRcK(sampleRate, cutoffHz)
-    val a1 = (k - 1f) / (1f + k)
-    val radius = RC_INVERSE_POLE_RADIUS
-    val scale = (1f + radius) / (1f + a1)
-    return RtBiquad(
-        b0 = scale,
-        b1 = a1 * scale,
-        b2 = 0f,
-        a1 = radius,
-        a2 = 0f,
-    )
-}
-
-internal fun rtDesignRCHighPassInverse(sampleRate: Int, cutoffHz: Float): RtBiquad {
-    val k = tustinRcK(sampleRate, cutoffHz)
-    val a1 = (k - 1f) / (1f + k)
-    val radius = RC_INVERSE_POLE_RADIUS
-    val scale = (1f + radius) / (1f - a1)
-    return RtBiquad(
-        b0 = scale,
-        b1 = a1 * scale,
-        b2 = 0f,
-        a1 = -radius,
-        a2 = 0f,
-    )
-}
-
-private fun tustinRcK(sampleRate: Int, cutoffHz: Float): Float {
-    val sr = sampleRate.coerceAtLeast(1).toFloat()
-    // Keep tan() finite while preserving all user-selectable cutoff values.
-    val fc = cutoffHz.coerceIn(0.001f, sr * 0.499999f)
-    return tan(PI.toFloat() * fc / sr)
 }

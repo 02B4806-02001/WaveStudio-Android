@@ -105,6 +105,10 @@
     <string name="high_pass_inverse_set_title">设置高通反向截止频率</string>
     <string name="high_pass_inverse_info_title">高通反向滤波</string>
     <string name="high_pass_inverse_info_message">用于补偿外部高通造成的低频衰减；阶数和截止频率应尽量与被补偿的高通一致。</string>
+    <string name="inverse_soft_limit_value">逆向增益限制 %1$s dB</string>
+    <string name="inverse_soft_limit_set_title">设置逆向滤波增益限制</string>
+    <string name="inverse_soft_limit_info_title">逆向滤波增益限制</string>
+    <string name="inverse_soft_limit_info_message">以不提升为 0 dB。达到设定增益后使用 atan 软拐点，允许最多约再提升 1.5 dB，再平滑趋于上限；多级逆向滤波会共享该总增益额度。</string>
     <string name="filter_off_thumb">关</string>
     <string name="processed_gain_value">输出增益 %1$s dB (%2$s x)</string>
     <string name="processed_gain_set_title">设置处理后增益</string>

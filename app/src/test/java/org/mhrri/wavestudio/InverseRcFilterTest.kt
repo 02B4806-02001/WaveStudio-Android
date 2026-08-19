@@ -1,6 +1,7 @@
 package org.mhrri.wavestudio
 
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
@@ -10,6 +11,59 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 class InverseRcFilterTest {
+    @Test
+    fun inverseGainSoftCapIsLinearBelowLimitAndAllowsSmallSmoothOvershoot() {
+        val limitDb = 48f
+
+        assertEquals(0f, softCapInverseGainDb(0f, limitDb), 0f)
+        assertEquals(24f, softCapInverseGainDb(24f, limitDb), 0f)
+        assertEquals(limitDb, softCapInverseGainDb(limitDb, limitDb), 0f)
+
+        val justAbove = softCapInverseGainDb(limitDb + 0.0001f, limitDb)
+        val ceiling = softCapInverseGainDb(Float.POSITIVE_INFINITY, limitDb)
+
+        assertTrue(justAbove > limitDb)
+        assertTrue(abs(justAbove - (limitDb + 0.0001f)) < 0.00001f)
+        assertEquals(limitDb + INVERSE_GAIN_SOFT_OVERSHOOT_DB, ceiling, 0f)
+    }
+
+    @Test
+    fun fourStageLowPassInverseSharesOneTotalGainBudget() {
+        val sampleRate = 48_000
+        val order = 4
+        val limitDb = 48f
+        val totalCeilingDb = softCapInverseGainDb(Float.POSITIVE_INFINITY, limitDb)
+        val stageCeilingDb = totalCeilingDb / order
+        val filters = List(order) {
+            rtDesignRCLowPassInverse(sampleRate, 1_000f, stageCeilingDb)
+        }
+        val nyquistOmega = PI
+        val combinedDb = filters.sumOf { filter ->
+            20.0 * log10(magnitude(filter, nyquistOmega))
+        }
+
+        assertEquals(totalCeilingDb.toDouble(), combinedDb, 0.02)
+        assertTrue(combinedDb > limitDb.toDouble())
+        assertTrue(
+            combinedDb <= (limitDb + INVERSE_GAIN_SOFT_OVERSHOOT_DB + 0.02f).toDouble()
+        )
+    }
+
+    @Test
+    fun inverseGainLimitSettingUsesRequestedDbRangeAndDefault() {
+        assertEquals(
+            MIN_INVERSE_GAIN_LIMIT_DB,
+            clampInverseGainLimitDb(-100f),
+            0f,
+        )
+        assertEquals(DEFAULT_INVERSE_GAIN_LIMIT_DB, clampInverseGainLimitDb(48f), 0f)
+        assertEquals(
+            MAX_INVERSE_GAIN_LIMIT_DB,
+            clampInverseGainLimitDb(1_000f),
+            0f,
+        )
+    }
+
     @Test
     fun lowPassForwardAndInverseCancelAtCutoff() {
         assertForwardInverseCancellation(
