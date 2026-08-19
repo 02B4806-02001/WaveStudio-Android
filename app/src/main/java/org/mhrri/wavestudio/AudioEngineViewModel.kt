@@ -64,10 +64,14 @@ import java.nio.ByteBuffer
 class AudioEngineViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val DEFAULT_EQ_Q = 0.4f
+        const val DEFAULT_EQ_GAIN_LIMIT_DB = 40f
+        const val MIN_EQ_GAIN_LIMIT_DB = 1f
+        const val MAX_EQ_GAIN_LIMIT_DB = 60f
         private const val SETTINGS_PREFS_NAME = "oscope_settings"
         private const val KEY_RECORDING_FORMAT = "recording_format"
         private const val KEY_RECORDING_SAMPLE_RATE = "recording_sample_rate"
         private const val KEY_WAVEFORM_PUBLISH_RATE_HZ = "waveform_publish_rate_hz"
+        private const val KEY_EQ_GAIN_LIMIT_DB = "eq_gain_limit_db"
         private const val KEY_CUSTOM_RECORDING_PATH = "custom_recording_path"
         private const val KEY_CUSTOM_RECORDING_TREE_URI = "custom_recording_tree_uri"
 
@@ -92,6 +96,9 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 EqBandType.HIGH_SHELF -> qClamped.coerceAtMost(maxEqQForGainDb(gainDb))
             }
         }
+
+        fun clampEqGainLimitDb(valueDb: Float): Float =
+            valueDb.coerceIn(MIN_EQ_GAIN_LIMIT_DB, MAX_EQ_GAIN_LIMIT_DB)
     }
 
     enum class PublishRateOption(val hz: Int) {
@@ -604,6 +611,9 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     private val _eqEnabled = MutableStateFlow(true)
     val eqEnabled: StateFlow<Boolean> = _eqEnabled.asStateFlow()
 
+    private val _eqGainLimitDb = MutableStateFlow(DEFAULT_EQ_GAIN_LIMIT_DB)
+    val eqGainLimitDb: StateFlow<Float> = _eqGainLimitDb.asStateFlow()
+
     private val _eqBands = MutableStateFlow(
         listOf(
             // Keep original 4-band EQ layout (do not change defaults)
@@ -656,12 +666,22 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun setEqBandGainDb(id: Int, gainDb: Float) {
+        val limitDb = _eqGainLimitDb.value
         _eqBands.update { list ->
             list.map { band ->
                 if (band.id != id) band
-                else band.copy(gainDb = gainDb.coerceIn(-40f, 40f))
+                else band.copy(gainDb = gainDb.coerceIn(-limitDb, limitDb))
             }
         }
+    }
+
+    fun updateEqGainLimitDb(valueDb: Float) {
+        val limitDb = clampEqGainLimitDb(valueDb)
+        _eqGainLimitDb.value = limitDb
+        _eqBands.update { bands ->
+            bands.map { band -> band.copy(gainDb = band.gainDb.coerceIn(-limitDb, limitDb)) }
+        }
+        persistAppSettings()
     }
 
     fun setEqBandQ(id: Int, q: Float) {
@@ -712,7 +732,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     private var wavOut: java.io.RandomAccessFile? = null
     private var wavDataBytes: Long = 0L
     private var wavSampleRate: Int = 44100
-    private var recordingActiveFormat: RecordingFormat? = null
+    private var recordingActiveSampleRateHz: Int = 44100
     private var recordingDownsampleBuffer = ShortArray(0)
     private var recordingPcmBytesBuffer = ByteArray(0)
     private var pendingRelativeRecordingPath: String? = null
@@ -2404,6 +2424,9 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
         val restoredPublishRateHz = settingsPrefs.getInt(KEY_WAVEFORM_PUBLISH_RATE_HZ, _publishRateOption.value.hz)
         _publishRateOption.value = sanitizePublishRateOption(restoredPublishRateHz)
+        _eqGainLimitDb.value = clampEqGainLimitDb(
+            settingsPrefs.getFloat(KEY_EQ_GAIN_LIMIT_DB, DEFAULT_EQ_GAIN_LIMIT_DB)
+        )
         // global HP
         val globalHpEnabled = settingsPrefs.getBoolean(KEY_GLOBAL_HP_ENABLED, true)
         _globalHighPassEnabled.value = globalHpEnabled
@@ -2418,6 +2441,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             .putString(KEY_RECORDING_FORMAT, _recordingFormat.value.name)
             .putInt(KEY_RECORDING_SAMPLE_RATE, _recordingSampleRate.value)
             .putInt(KEY_WAVEFORM_PUBLISH_RATE_HZ, _publishRateOption.value.hz)
+            .putFloat(KEY_EQ_GAIN_LIMIT_DB, _eqGainLimitDb.value)
             .putBoolean(KEY_GLOBAL_HP_ENABLED, _globalHighPassEnabled.value)
             .putFloat(KEY_GLOBAL_HP_CUTOFF_HZ, _globalHighPassCutoff.value)
             .apply()
@@ -2739,6 +2763,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             duration = durationSec,
             fileURL = file.absolutePath,
             customName = displayName,
+            fileExtension = recordingExtension(file.absolutePath),
         )
         _allRecordings.update { list -> list + clip }
         // Persist only after StateFlow has committed the new list.
@@ -2769,9 +2794,12 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 val outFile = File(dir, "rec_${System.currentTimeMillis()}.${fmt.extension}")
                 currentRecordingPath = outFile.absolutePath
                 recordingStartMs = SystemClock.elapsedRealtime()
-                recordingActiveFormat = fmt
 
-                startFilteredRecording(outFile, fmt, sampleRate)
+                val targetSampleRate = effectiveRecordingSampleRate(
+                    requestedRate = _recordingSampleRate.value,
+                    captureRate = sampleRate,
+                )
+                startFilteredRecording(outFile, fmt, targetSampleRate)
                 _isRecording.value = true
             } catch (t: Throwable) {
                 startFailure = t
@@ -2810,7 +2838,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             }
             wavOut = null
             wavDataBytes = 0L
-            recordingActiveFormat = null
+            recordingActiveSampleRateHz = sampleRate
 
             currentRecordingPath?.let { path ->
                 val f = try {
@@ -2835,7 +2863,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             recordingMuxerStarted = false
             recordingTrackIndex = -1
             recordingPtsUs = 0L
-            recordingActiveFormat = null
+            recordingActiveSampleRateHz = sampleRate
             return
         }
 
@@ -2887,7 +2915,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         recordingMuxerStarted = false
         recordingTrackIndex = -1
         recordingPtsUs = 0L
-        recordingActiveFormat = null
+        recordingActiveSampleRateHz = sampleRate
 
         currentRecordingPath?.let { path ->
             val f = try {
@@ -2907,6 +2935,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         recordingPtsUs = 0L
         recordingTrackIndex = -1
         recordingMuxerStarted = false
+        recordingActiveSampleRateHz = effectiveRecordingSampleRate(targetSampleRate, sampleRate)
 
         if (fmt == RecordingFormat.WAV) {
             startWavRecording(outFile, targetSampleRate)
@@ -2919,7 +2948,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         // Encoder sample rate might differ from capture sampleRate.
-        val encSr = targetSampleRate.coerceIn(8000, sampleRate)
+        val encSr = effectiveRecordingSampleRate(targetSampleRate, sampleRate)
 
         fun buildAacFormat(sr: Int): android.media.MediaFormat {
             return android.media.MediaFormat.createAudioFormat(fmt.mimeType, sr, 1).apply {
@@ -2938,12 +2967,14 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             throw IllegalStateException("Failed to create AAC encoder (${fmt.mimeType}): ${t.message}", t)
         }
 
+        var configuredSampleRate = encSr
         try {
             try {
                 codec.configure(buildAacFormat(encSr), null, null, android.media.MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.start()
             } catch (t: Throwable) {
                 // Fallback to capture sample rate
+                configuredSampleRate = sampleRate
                 try {
                     codec.reset()
                 } catch (_: Throwable) {
@@ -2973,6 +3004,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             throw IllegalStateException("Failed to initialize muxer: ${t.message}", t)
         }
 
+        recordingActiveSampleRateHz = configuredSampleRate
         recordingCodec = codec
         recordingMuxer = muxer
     }
@@ -3001,12 +3033,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     ?: throw IllegalStateException("录音封装器不可用")
 
                 // Resample if target differs.
-                val dstRate = recordingActiveFormat?.let {
-                    when (it) {
-                        RecordingFormat.WAV -> wavSampleRate
-                        else -> sampleRate
-                    }
-                } ?: sampleRate
+                val dstRate = recordingActiveSampleRateHz
                 val (pcm, newLen) = downsampleNearest(pcm16, len, sampleRate, dstRate)
                 val (bytes, byteCount) = pcm16ToLeBytes(pcm, newLen)
 
@@ -3061,7 +3088,8 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun startWavRecording(outFile: File, targetSampleRate: Int) {
-        wavSampleRate = targetSampleRate.coerceIn(8000, sampleRate)
+        wavSampleRate = effectiveRecordingSampleRate(targetSampleRate, sampleRate)
+        recordingActiveSampleRateHz = wavSampleRate
         wavDataBytes = 0L
         val raf = java.io.RandomAccessFile(outFile, "rw")
         raf.setLength(0L)
@@ -3186,7 +3214,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             for (b in bands) {
                 if (!b.enabled) continue
                 val fc = b.freqHz.coerceIn(5f, nyquist)
-                val g = b.gainDb.coerceIn(-40f, 40f)
+                val g = b.gainDb.coerceIn(-_eqGainLimitDb.value, _eqGainLimitDb.value)
                 val qOrSlope = clampEqQForBand(b.type, g, b.q)
                 out = when (b.type) {
                     EqBandType.PEAK -> biquadProcess(out, designPeakingEq(sampleRate, fc, qOrSlope, g))
@@ -3408,7 +3436,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 b.copy(
                     enabled = p.enabled,
                     freqHz = p.freqHz.coerceIn(20f, 20000f),
-                    gainDb = p.gainDb.coerceIn(-40f, 40f),
+                    gainDb = p.gainDb.coerceIn(-_eqGainLimitDb.value, _eqGainLimitDb.value),
                     q = p.q.coerceIn(0.2f, 6f),
                     type = importedType,
                 )

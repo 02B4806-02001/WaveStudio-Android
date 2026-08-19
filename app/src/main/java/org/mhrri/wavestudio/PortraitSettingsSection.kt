@@ -141,16 +141,6 @@ private fun shareAnyFile(context: android.content.Context, file: File, mime: Str
     }
 }
 
-private fun mimeForRecording(path: String): String {
-    val lower = path.lowercase(Locale.getDefault())
-    return when {
-        lower.endsWith(".m4a") -> "audio/mp4"
-        lower.endsWith(".mp4") -> "audio/mp4"
-        lower.endsWith(".aac") -> "audio/aac"
-        else -> "application/octet-stream"
-    }
-}
-
 private fun nextRecordingFormat(current: AudioEngineViewModel.RecordingFormat): AudioEngineViewModel.RecordingFormat {
     return if (current == AudioEngineViewModel.RecordingFormat.WAV) {
         AudioEngineViewModel.RecordingFormat.M4A_AAC
@@ -724,7 +714,7 @@ internal fun PortraitSettingsSection(
                 if (clip.fileURL.startsWith("content://")) {
                     val uri = android.net.Uri.parse(clip.fileURL)
                     val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                        type = mimeForRecording(clip.fileName)
+                        type = clip.mimeType
                         putExtra(android.content.Intent.EXTRA_STREAM, uri)
                         addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
@@ -738,7 +728,7 @@ internal fun PortraitSettingsSection(
                     file,
                 )
                 val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = mimeForRecording(file.name)
+                    type = clip.mimeType
                     putExtra(android.content.Intent.EXTRA_STREAM, uri)
                     addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
@@ -1125,6 +1115,8 @@ internal fun PortraitSettingsSection(
             sliderToLog = ::sliderToHz,
             onGraphDragging = actions.onSetEqGraphDragging,
             filterGain = state.filterGain,
+            gainLimitDb = state.eqGainLimitDb,
+            onGainLimitDbChange = actions.onUpdateEqGainLimitDb,
             lowPassEnabled = state.lowPassEnabled,
             lowPassCutoff = state.lowPassCutoff,
             lowPassStageCutoffs = state.lowPassStageCutoffs,

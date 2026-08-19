@@ -197,20 +197,35 @@
     <string name="eq_band_gain_value">Gain %1$s dB</string>
     <string name="eq_band_gain_title">Set Band %1$s Gain</string>
     <string name="eq_band_q_title">Set Band %1$s Q</string>
+    <string name="eq_gain_limit_label">EQ maximum gain</string>
+    <string name="eq_gain_limit_value">%1$.0f dB</string>
+    <string name="eq_gain_limit_custom">Custom</string>
+    <string name="eq_gain_limit_custom_value">Custom %1$.0f dB</string>
+    <string name="eq_gain_limit_custom_title">Set EQ maximum gain</string>
+    <string name="eq_gain_limit_custom_hint">Range: 1–60 dB</string>
 
     <string name="settings_language_label">Language</string>
     <string name="settings_language_hint">Takes effect immediately after switching</string>
     <string name="settings_custom_storage_label">Custom storage path</string>
+    <string name="settings_custom_storage_action_label">Custom storage path…</string>
     <string name="settings_custom_storage_hint">Enter an absolute or relative path (relative paths are saved under Downloads/Oscope)</string>
     <string name="settings_choose_directory">Choose directory from Files</string>
     <string name="settings_save_path">Save path</string>
     <string name="settings_choose_dir_success_message">Selected directory saved (grant write permission in system settings if needed)</string>
     <string name="settings_invalid_path_message">Invalid or inaccessible path</string>
     <string name="settings_scroll_top">Scroll to Top</string>
+    <string name="settings_quick_title">Quick settings</string>
+    <string name="settings_quick_subtitle">Frequently used controls and display options</string>
+    <string name="settings_section_capture_display">Capture &amp; display</string>
+    <string name="settings_section_recording">Recording &amp; storage</string>
+    <string name="settings_section_interface">Interface</string>
+    <string name="settings_storage_configured">Configured</string>
+    <string name="settings_storage_default">Using default storage</string>
+    <string name="settings_done">Done</string>
     <string name="preset_help_text">Presets are .json files. Tap "Export" to save to your phone; if you want to send one to others, you can tap "Share" directly without exporting. After receiving it, tap "Import" and choose that file.</string>
 
     <string name="about_contributors">Contributors (Bilibili): 02B4806長-02001, 某地铁迷_, 莓喵の小风扇, TEP-28WG01, etc.</string>
-    <string name="about_qq_group">MoHa-Radio QQ Group: 1038938321</string>
+    <string name="about_qq_group">MoHa Radio Research Institute (MHRRI): 762852552\nMOHAhub: 1038938321</string>
     <string name="about_official_website_label">Official website:</string>
     <string name="about_preset_download_placeholder">Preset download: (reserved)</string>
 
@@ -233,8 +248,11 @@
     <string name="about_preset_download_unavailable">Preset download feature is not available yet</string>
     <string name="about_community_button">Chat group</string>
     <string name="about_community_title">Chat group</string>
-    <string name="about_qq_group_label">QQ Group</string>
-    <string name="about_qq_group_number">1038938321</string>
+    <string name="about_qq_group_label">QQ Groups</string>
+    <string name="about_qq_group_mhrri_name">MoHa Radio Research Institute (MHRRI)</string>
+    <string name="about_qq_group_mhrri_number">762852552</string>
+    <string name="about_qq_group_mohahub_name">MOHAhub</string>
+    <string name="about_qq_group_mohahub_number">1038938321</string>
     <string name="about_qq_copy_hint">(Click to copy)</string>
     <string name="about_discord_server_label">Discord Server</string>
     <string name="about_discord_server_invite_link">https://discord.gg/nduVkGtSbP</string>

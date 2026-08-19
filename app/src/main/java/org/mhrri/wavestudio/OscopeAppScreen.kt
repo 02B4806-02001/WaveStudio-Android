@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -33,6 +34,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -55,7 +57,7 @@ import kotlin.math.ln
 import kotlin.math.round
 import kotlin.math.abs
 
-@OptIn(ExperimentalPermissionsApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun OscopeApp(
     modifier: Modifier = Modifier,
@@ -465,22 +467,12 @@ fun OscopeApp(
     val recordingSampleRate by audioViewModel.recordingSampleRate.collectAsStateWithLifecycle()
     val publishRateOption by audioViewModel.publishRateOption.collectAsStateWithLifecycle()
 
-    fun mimeForRecording(path: String): String {
-        val lower = path.lowercase(Locale.getDefault())
-        return when {
-            lower.endsWith(".m4a") -> "audio/mp4"
-            lower.endsWith(".mp4") -> "audio/mp4"
-            lower.endsWith(".aac") -> "audio/aac"
-            else -> "application/octet-stream"
-        }
-    }
-
     fun shareRecording(clip: RecordedClip) {
         try {
             if (clip.fileURL.startsWith("content://")) {
                 val uri = Uri.parse(clip.fileURL)
                 val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = mimeForRecording(clip.fileName)
+                    type = clip.mimeType
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
@@ -496,7 +488,7 @@ fun OscopeApp(
                 )
 
                 val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = mimeForRecording(file.name)
+                    type = clip.mimeType
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
@@ -509,18 +501,6 @@ fun OscopeApp(
 
     val recordingSampleRateOptions = remember {
         listOf(16000, 22050, 32000, 44100, 48000)
-    }
-    fun nextRecordingFormat(current: AudioEngineViewModel.RecordingFormat): AudioEngineViewModel.RecordingFormat {
-        return if (current == AudioEngineViewModel.RecordingFormat.WAV) {
-            AudioEngineViewModel.RecordingFormat.M4A_AAC
-        } else {
-            AudioEngineViewModel.RecordingFormat.WAV
-        }
-    }
-    fun nextRecordingSampleRate(current: Int): Int {
-        val idx = recordingSampleRateOptions.indexOf(current)
-        if (idx < 0) return recordingSampleRateOptions.first()
-        return recordingSampleRateOptions[(idx + 1) % recordingSampleRateOptions.size]
     }
     fun prevPublishRateOption(current: AudioEngineViewModel.PublishRateOption): AudioEngineViewModel.PublishRateOption {
         val options = AudioEngineViewModel.PublishRateOption.entries
@@ -732,6 +712,7 @@ fun OscopeApp(
 
     // ===== EQ state =====
     val eqEnabled by audioViewModel.eqEnabled.collectAsStateWithLifecycle()
+    val eqGainLimitDb by audioViewModel.eqGainLimitDb.collectAsStateWithLifecycle()
     val eqBands by audioViewModel.eqBands.collectAsStateWithLifecycle()
 
     val playingId by audioViewModel.playingId.collectAsStateWithLifecycle()
@@ -849,7 +830,7 @@ fun OscopeApp(
         ) {
             // 顶部：左侧“进入沉浸模式”，右侧“预设/关于/退出”
             var presetMenuExpanded by remember { mutableStateOf(false) }
-            var settingsMenuExpanded by remember { mutableStateOf(false) }
+            var settingsPanelVisible by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -959,7 +940,7 @@ fun OscopeApp(
 
                 Box {
                     OutlinedIconButton(
-                        onClick = { settingsMenuExpanded = true },
+                        onClick = { settingsPanelVisible = true },
                         modifier = topActionModifier,
                         shape = topActionShape,
                         border = topActionBorder,
@@ -967,187 +948,278 @@ fun OscopeApp(
                     ) {
                         Icon(
                             painter = painterResource(id = R.drawable.ic_settings_custom),
-                            contentDescription = stringResource(R.string.settings_language_label)
+                            contentDescription = stringResource(R.string.settings_quick_title)
                         )
                     }
 
-                    DropdownMenu(
-                        expanded = settingsMenuExpanded,
-                        onDismissRequest = { settingsMenuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(stringResource(R.string.trigger_label))
-                                    Spacer(Modifier.weight(1f))
-                                    Switch(
-                                        checked = normalTriggerEnabled,
-                                        onCheckedChange = { normalTriggerEnabled = it }
-                                    )
-                                }
-                            },
-                            onClick = { normalTriggerEnabled = !normalTriggerEnabled }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(stringResource(R.string.eq_graph_dragging_label))
-                                    Spacer(Modifier.weight(1f))
-                                    Switch(
-                                        checked = eqDraggable,
-                                        onCheckedChange = { eqDraggable = it }
-                                    )
-                                }
-                            },
-                            onClick = { eqDraggable = !eqDraggable }
-                        )
-                        // Quick access: global 1Hz high-pass toggle (also present in full settings)
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(stringResource(R.string.global_high_pass_label))
-                                    Spacer(Modifier.weight(1f))
-                                    Switch(
-                                        checked = globalHighPassEnabled,
-                                        onCheckedChange = { audioViewModel.setGlobalHighPassEnabled(it) }
-                                    )
-                                }
-                            },
-                            onClick = {
-                                // Toggle via click as well
-                                audioViewModel.setGlobalHighPassEnabled(!globalHighPassEnabled)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(stringResource(R.string.waveform_ref_line_label))
-                                    Spacer(Modifier.weight(1f))
-                                    Switch(
-                                        checked = showRefWaveforms,
-                                        onCheckedChange = { showRefWaveforms = it }
-                                    )
-                                }
-                            },
-                            onClick = { showRefWaveforms = !showRefWaveforms }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(R.string.recording_format_label) + ": " + recordingFormat.label
-                                )
-                            },
-                            enabled = !isRecording,
-                            onClick = {
-                                audioViewModel.setRecordingFormat(nextRecordingFormat(recordingFormat))
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    stringResource(R.string.sample_rate_label) + ": ${recordingSampleRate}Hz"
-                                )
-                            },
-                            enabled = !isRecording,
-                            onClick = {
-                                audioViewModel.setRecordingSampleRate(nextRecordingSampleRate(recordingSampleRate))
-                            }
-                        )
-                        // Compact entry to open custom storage dialog (absolute path input + SAF picker)
-                        DropdownMenuItem(
-                            text = {
-                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(stringResource(R.string.settings_custom_storage_label))
-                                    Spacer(Modifier.weight(1f))
-                                    // show indicator if any path/tree saved
-                                    val p = startupPrefs.getString("custom_recording_path", "") ?: ""
-                                    val t = startupPrefs.getString("custom_recording_tree_uri", "") ?: ""
-                                    if (p.isNotBlank() || t.isNotBlank()) Text("✓", style = MaterialTheme.typography.bodyMedium)
-                                }
-                            },
-                            onClick = {
-                                settingsMenuExpanded = false
-                                showCustomStorageDialog = true
-                            }
-                        )
+                    if (settingsPanelVisible) {
+                        val settingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                        var recordingFormatExpanded by remember { mutableStateOf(false) }
+                        var recordingSampleRateExpanded by remember { mutableStateOf(false) }
+                        val hasCustomStorage = remember(startupPrefs) {
+                            val path = startupPrefs.getString("custom_recording_path", "") ?: ""
+                            val tree = startupPrefs.getString("custom_recording_tree_uri", "") ?: ""
+                            path.isNotBlank() || tree.isNotBlank()
+                        }
                         val publishRateOptions = AudioEngineViewModel.PublishRateOption.entries
                         val publishRateIdx = publishRateOptions.indexOf(publishRateOption).coerceAtLeast(0)
-                        // Use DropdownMenuItem so the font/spacing matches other menu entries
-                        DropdownMenuItem(
-                            text = {
+
+                        ModalBottomSheet(
+                            onDismissRequest = { settingsPanelVisible = false },
+                            sheetState = settingsSheetState,
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 640.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 20.dp)
+                                    .padding(bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(stringResource(R.string.waveform_refresh_rate_label))
-                                    Spacer(Modifier.weight(1f))
-                                    TextButton(
-                                        enabled = publishRateIdx > 0,
-                                        onClick = {
-                                            audioViewModel.setPublishRateOption(prevPublishRateOption(publishRateOption))
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) { Text("-") }
-                                    Text(
-                                        text = "${publishRateOption.hz}Hz",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.padding(horizontal = 4.dp)
-                                    )
-                                    TextButton(
-                                        enabled = publishRateIdx < publishRateOptions.lastIndex,
-                                        onClick = {
-                                            audioViewModel.setPublishRateOption(nextPublishRateOption(publishRateOption))
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) { Text("+") }
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.settings_quick_title),
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.settings_quick_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    TextButton(onClick = { settingsPanelVisible = false }) {
+                                        Text(stringResource(R.string.settings_done))
+                                    }
                                 }
-                            },
-                            onClick = { /* no-op: actions handled by inner buttons */ }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (selectedLanguage == LANG_ZH) "✓ ${stringResource(R.string.language_option_zh)}" else stringResource(R.string.language_option_zh)
+
+                                SettingsPanelSectionTitle(stringResource(R.string.settings_section_capture_display))
+                                SettingsToggleCard(
+                                    title = stringResource(R.string.trigger_label),
+                                    checked = normalTriggerEnabled,
+                                    onCheckedChange = { normalTriggerEnabled = it },
                                 )
-                            },
-                            onClick = {
-                                settingsMenuExpanded = false
-                                requestLanguageSwitch(LANG_ZH)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (selectedLanguage == LANG_EN) "✓ ${stringResource(R.string.language_option_en)}" else stringResource(R.string.language_option_en)
+                                SettingsToggleCard(
+                                    title = stringResource(R.string.eq_graph_dragging_label),
+                                    checked = eqDraggable,
+                                    onCheckedChange = { eqDraggable = it },
                                 )
-                            },
-                            onClick = {
-                                settingsMenuExpanded = false
-                                requestLanguageSwitch(LANG_EN)
+                                SettingsToggleCard(
+                                    title = stringResource(R.string.global_high_pass_label),
+                                    checked = globalHighPassEnabled,
+                                    onCheckedChange = { audioViewModel.setGlobalHighPassEnabled(it) },
+                                )
+                                SettingsToggleCard(
+                                    title = stringResource(R.string.waveform_ref_line_label),
+                                    checked = showRefWaveforms,
+                                    onCheckedChange = { showRefWaveforms = it },
+                                )
+
+                                SettingsPanelSectionTitle(stringResource(R.string.settings_section_recording))
+                                ExposedDropdownMenuBox(
+                                    expanded = recordingFormatExpanded,
+                                    onExpandedChange = { expanded ->
+                                        if (!isRecording) recordingFormatExpanded = expanded
+                                    },
+                                ) {
+                                    TextField(
+                                        value = recordingFormat.label,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        enabled = !isRecording,
+                                        label = { Text(stringResource(R.string.recording_format_label)) },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = recordingFormatExpanded)
+                                        },
+                                        colors = TextFieldDefaults.colors(
+                                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            unfocusedIndicatorColor = Color.Transparent,
+                                            focusedIndicatorColor = Color.Transparent,
+                                            disabledIndicatorColor = Color.Transparent,
+                                        ),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !isRecording)
+                                            .fillMaxWidth(),
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = recordingFormatExpanded,
+                                        onDismissRequest = { recordingFormatExpanded = false },
+                                    ) {
+                                        AudioEngineViewModel.RecordingFormat.entries.forEach { format ->
+                                            DropdownMenuItem(
+                                                text = { Text(format.label) },
+                                                onClick = {
+                                                    audioViewModel.setRecordingFormat(format)
+                                                    recordingFormatExpanded = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                ExposedDropdownMenuBox(
+                                    expanded = recordingSampleRateExpanded,
+                                    onExpandedChange = { expanded ->
+                                        if (!isRecording) recordingSampleRateExpanded = expanded
+                                    },
+                                ) {
+                                    TextField(
+                                        value = "${recordingSampleRate}Hz",
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        enabled = !isRecording,
+                                        label = { Text(stringResource(R.string.sample_rate_label)) },
+                                        trailingIcon = {
+                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = recordingSampleRateExpanded)
+                                        },
+                                        colors = TextFieldDefaults.colors(
+                                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            unfocusedIndicatorColor = Color.Transparent,
+                                            focusedIndicatorColor = Color.Transparent,
+                                            disabledIndicatorColor = Color.Transparent,
+                                        ),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !isRecording)
+                                            .fillMaxWidth(),
+                                    )
+                                    ExposedDropdownMenu(
+                                        expanded = recordingSampleRateExpanded,
+                                        onDismissRequest = { recordingSampleRateExpanded = false },
+                                    ) {
+                                        recordingSampleRateOptions.forEach { sampleRate ->
+                                            DropdownMenuItem(
+                                                text = { Text("${sampleRate}Hz") },
+                                                onClick = {
+                                                    audioViewModel.setRecordingSampleRate(sampleRate)
+                                                    recordingSampleRateExpanded = false
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.waveform_refresh_rate_label),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(0.dp),
+                                        ) {
+                                            IconButton(
+                                                enabled = publishRateIdx > 0,
+                                                onClick = {
+                                                    audioViewModel.setPublishRateOption(prevPublishRateOption(publishRateOption))
+                                                },
+                                                modifier = Modifier.size(40.dp),
+                                            ) { Text("−") }
+                                            Text(
+                                                text = "${publishRateOption.hz}Hz",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.width(56.dp),
+                                            )
+                                            IconButton(
+                                                enabled = publishRateIdx < publishRateOptions.lastIndex,
+                                                onClick = {
+                                                    audioViewModel.setPublishRateOption(nextPublishRateOption(publishRateOption))
+                                                },
+                                                modifier = Modifier.size(40.dp),
+                                            ) { Text("+") }
+                                        }
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        settingsPanelVisible = false
+                                        showCustomStorageDialog = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.settings_custom_storage_action_label),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            textAlign = TextAlign.Start,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                if (hasCustomStorage) R.string.settings_storage_configured
+                                                else R.string.settings_storage_default,
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        text = "›",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+
+                                SettingsPanelSectionTitle(stringResource(R.string.settings_section_interface))
+                                Text(
+                                    text = stringResource(R.string.settings_language_label),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    SettingsLanguageButton(
+                                        label = stringResource(R.string.language_option_zh),
+                                        selected = selectedLanguage == LANG_ZH,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            settingsPanelVisible = false
+                                            requestLanguageSwitch(LANG_ZH)
+                                        },
+                                    )
+                                    SettingsLanguageButton(
+                                        label = stringResource(R.string.language_option_en),
+                                        selected = selectedLanguage == LANG_EN,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = {
+                                            settingsPanelVisible = false
+                                            requestLanguageSwitch(LANG_EN)
+                                        },
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        settingsPanelVisible = false
+                                        uiScope.launch { settingsScroll.animateScrollTo(0) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(stringResource(R.string.settings_scroll_top))
+                                }
                             }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.settings_scroll_top)) },
-                            onClick = {
-                                settingsMenuExpanded = false
-                                uiScope.launch { settingsScroll.animateScrollTo(0) }
-                            }
-                        )
+                        }
                     }
                 }
 
@@ -1439,6 +1511,7 @@ fun OscopeApp(
                 windowMs = windowMs,
                 filterGain = filterGain,
                 eqEnabled = eqEnabled,
+                eqGainLimitDb = eqGainLimitDb,
                 eqBands = eqBands,
                 globalHighPassEnabled = globalHighPassEnabled,
                 globalHighPassCutoff = globalHighPassCutoff,
@@ -1507,6 +1580,7 @@ fun OscopeApp(
                 onUpdateFilterGain = { audioViewModel.updateFilterGain(it) },
                 onUpdateTimeSlider = { audioViewModel.updateTimeSlider(it) },
                 onSetEqEnabled = { audioViewModel.setEqEnabled(it) },
+                onUpdateEqGainLimitDb = { audioViewModel.updateEqGainLimitDb(it) },
                 onResetEq = { audioViewModel.resetEq() },
                 onSetEqBandEnabled = { id, en -> audioViewModel.setEqBandEnabled(id, en) },
                 onSetEqBandType = { id, type -> audioViewModel.setEqBandType(id, type) },
@@ -1703,3 +1777,64 @@ fun OscopeApp(
  * - OscopeUIComponents.kt (ImmersiveScreen, LiveWaveformView, CaptureDiagnosticsLine, EqPanel 等组件)
  * - OscopeUIUtils.kt (sliderToHz, rememberDisplayLowPass, computeEqResponse 等工具函数)
  */
+
+@Composable
+private fun SettingsPanelSectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsToggleCard(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = checked, onCheckedChange = null)
+        }
+    }
+}
+
+@Composable
+private fun SettingsLanguageButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    if (selected) {
+        Button(onClick = onClick, modifier = modifier) {
+            Text("✓  $label")
+        }
+    } else {
+        OutlinedButton(onClick = onClick, modifier = modifier) {
+            Text(label)
+        }
+    }
+}

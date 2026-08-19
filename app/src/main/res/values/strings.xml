@@ -105,7 +105,7 @@
     <string name="high_pass_inverse_set_title">设置高通反向截止频率</string>
     <string name="high_pass_inverse_info_title">高通反向滤波</string>
     <string name="high_pass_inverse_info_message">用于补偿外部高通造成的低频衰减；阶数和截止频率应尽量与被补偿的高通一致。</string>
-    <string name="inverse_soft_limit_value">逆向增益限制 %1$s dB</string>
+    <string name="inverse_soft_limit_value">逆滤波增益限制 %1$s dB</string>
     <string name="inverse_soft_limit_set_title">设置逆向滤波增益限制</string>
     <string name="inverse_soft_limit_info_title">逆向滤波增益限制</string>
     <string name="inverse_soft_limit_info_message">以不提升为 0 dB。达到设定增益后使用 atan 软拐点，允许最多约再提升 1.5 dB，再平滑趋于上限；多级逆向滤波会共享该总增益额度。</string>
@@ -185,20 +185,35 @@
     <string name="eq_band_gain_value">增益 %1$s dB</string>
     <string name="eq_band_gain_title">设置第%1$s段增益</string>
     <string name="eq_band_q_title">设置第%1$s段 Q</string>
+    <string name="eq_gain_limit_label">均衡器最大增益</string>
+    <string name="eq_gain_limit_value">%1$.0f dB</string>
+    <string name="eq_gain_limit_custom">自定义</string>
+    <string name="eq_gain_limit_custom_value">自定义 %1$.0f dB</string>
+    <string name="eq_gain_limit_custom_title">设置均衡器最大增益</string>
+    <string name="eq_gain_limit_custom_hint">范围：1–60 dB</string>
 
     <string name="settings_language_label">界面语言</string>
     <string name="settings_language_hint">切换后会立即生效</string>
     <string name="settings_custom_storage_label">自定义存储路径</string>
+    <string name="settings_custom_storage_action_label">自定义存储路径…</string>
     <string name="settings_custom_storage_hint">输入绝对路径或相对路径（相对路径会保存到 Download/Oscope 下）</string>
     <string name="settings_choose_directory">从文件管理选择目录</string>
     <string name="settings_save_path">保存路径</string>
     <string name="settings_choose_dir_success_message">已保存所选目录（若需要请在系统权限设置中授予写入权限）</string>
     <string name="settings_invalid_path_message">路径无效或无法访问</string>
     <string name="settings_scroll_top">回到顶部</string>
+    <string name="settings_quick_title">快捷设置</string>
+    <string name="settings_quick_subtitle">常用控制与显示选项</string>
+    <string name="settings_section_capture_display">采集与显示</string>
+    <string name="settings_section_recording">录音与存储</string>
+    <string name="settings_section_interface">界面</string>
+    <string name="settings_storage_configured">已配置</string>
+    <string name="settings_storage_default">使用默认存储位置</string>
+    <string name="settings_done">完成</string>
     <string name="preset_help_text">预设是 .json 文件。先点“导出”保存到手机；如果要发给别人，也可以不导出直接点“分享”。对方收到后点“导入”选择该文件即可。</string>
 
     <string name="about_contributors">参与开发人员（B站名）：02B4806長-02001、某地铁迷_、莓喵の小风扇、TEP-28WG01等</string>
-    <string name="about_qq_group">磁拾音器QQ交流群：1038938321</string>
+    <string name="about_qq_group">磁拾音器研究所（MHRRI）：762852552\nMOHAhub-电磁团子：1038938321</string>
     <string name="about_official_website_label">磁拾音器研究所官网：</string>
     <string name="about_preset_download_placeholder">预设配置下载：（暂时预留）</string>
 
@@ -222,7 +237,10 @@
     <string name="about_community_button">交流群</string>
     <string name="about_community_title">交流群</string>
     <string name="about_qq_group_label">QQ交流群</string>
-    <string name="about_qq_group_number">1038938321</string>
+    <string name="about_qq_group_mhrri_name">磁拾音器研究所（MHRRI）</string>
+    <string name="about_qq_group_mhrri_number">762852552</string>
+    <string name="about_qq_group_mohahub_name">MOHAhub-电磁团子</string>
+    <string name="about_qq_group_mohahub_number">1038938321</string>
     <string name="about_qq_copy_hint">（点击复制）</string>
     <string name="about_discord_server_label">Discord服务器</string>
     <string name="about_discord_server_invite_link">https://discord.gg/nduVkGtSbP</string>

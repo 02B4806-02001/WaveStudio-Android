@@ -725,6 +725,7 @@ internal fun AboutDialog(
     val websiteRedirectMsg = stringResource(R.string.about_website_redirect_confirm, aboutWebsiteUrl)
 
     val aboutSections = listOf(
+        "0.18.4" to R.array.about_changelog_v0184,
         "0.18.3" to R.array.about_changelog_v0183,
         "0.18.2" to R.array.about_changelog_v0182,
         "0.18.1" to R.array.about_changelog_v0181,
@@ -930,10 +931,15 @@ internal fun AboutDialog(
         )
     }
 
-    // Community dialog (QQ + Discord clipboard)
+    // Community dialog (QQ group clipboard)
     if (showCommunityDialog) {
         CommunityDialog(
-            qqGroupNumber = stringResource(R.string.about_qq_group_number),
+            qqGroups = listOf(
+                stringResource(R.string.about_qq_group_mhrri_name) to
+                    stringResource(R.string.about_qq_group_mhrri_number),
+                stringResource(R.string.about_qq_group_mohahub_name) to
+                    stringResource(R.string.about_qq_group_mohahub_number),
+            ),
             onDismiss = { showCommunityDialog = false },
         )
     }
@@ -1170,47 +1176,64 @@ private fun ContributorsFullScreenDialog(
 
 @Composable
 private fun CommunityDialog(
-    qqGroupNumber: String,
+    qqGroups: List<Pair<String, String>>,
     onDismiss: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val copiedToast = stringResource(R.string.about_copied_toast)
-    val qqLabel = stringResource(R.string.about_qq_group_label)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.about_community_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // QQ section
                 Text(
-                    text = qqLabel,
+                    text = stringResource(R.string.about_qq_group_label),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                OutlinedButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText(qqLabel, qqGroupNumber)
-                        clipboard.setPrimaryClip(clip)
-                        Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                qqGroups.forEach { (name, number) ->
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                val clip = ClipData.newPlainText(name, number)
+                                clipboard.setPrimaryClip(clip)
+                                Toast.makeText(context, copiedToast, Toast.LENGTH_SHORT).show()
+                            },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                     ) {
-                        Text(
-                            text = qqGroupNumber,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Text(
-                            text = stringResource(R.string.about_qq_copy_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = number,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = stringResource(R.string.about_qq_copy_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f),
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -16,18 +16,26 @@ data class RecordedClip(
     val duration: Double,
     val fileURL: String,
     val customName: String? = null,
+    val fileExtension: String = recordingExtension(fileURL),
     /** 删除时间戳。null 表示未删除，非 null 表示已移入最近删除 */
     val deletedAt: Long? = null,
 ) {
-    // 格式化文件名（按时间戳生成）
+    val mimeType: String
+        get() = recordingMimeType(recordingExtension(fileURL, fileExtension))
+
+    // Display name keeps the extension of the actual encoded file.
     val fileName: String
         get() {
-            val name = customName?.trim()
-            if (!name.isNullOrEmpty()) {
-                return if (name.lowercase(Locale.getDefault()).endsWith(".m4a")) name else "$name.m4a"
+            val extension = recordingExtension(fileURL, fileExtension)
+            val requestedName = customName?.trim().takeUnless { it.isNullOrEmpty() } ?: "录音"
+            val suffix = requestedName.substringAfterLast('.', missingDelimiterValue = "")
+                .lowercase(Locale.ROOT)
+            val baseName = if (suffix == "m4a" || suffix == "wav") {
+                requestedName.substringBeforeLast('.')
+            } else {
+                requestedName
             }
-            // 旧录音统一显示为"录音"（无自定义名称时）
-            return "录音.m4a"
+            return "$baseName.$extension"
         }
 
     // 格式化时长显示（保留2位小数）

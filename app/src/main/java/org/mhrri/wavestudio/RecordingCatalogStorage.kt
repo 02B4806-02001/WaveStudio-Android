@@ -3,6 +3,7 @@ package org.mhrri.wavestudio
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.provider.OpenableColumns
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -22,6 +23,7 @@ internal class RecordingCatalogStorage(
                 item.put("date", clip.date)
                 item.put("duration", clip.duration)
                 item.put("fileURL", clip.fileURL)
+                item.put("fileExtension", clip.fileExtension)
                 if (clip.customName != null) item.put("customName", clip.customName)
                 if (clip.deletedAt != null) item.put("deletedAt", clip.deletedAt)
                 array.put(item)
@@ -44,7 +46,17 @@ internal class RecordingCatalogStorage(
                 val date = item.optLong("date", System.currentTimeMillis())
                 val duration = item.optDouble("duration", 0.0)
                 val fileUrl = item.optString("fileURL", "")
-                val customName = if (item.has("customName")) item.optString("customName", null) else null
+                val storedExtension = if (item.has("fileExtension")) {
+                    item.optString("fileExtension").takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+                val fileExtension = resolveFileExtension(fileUrl, storedExtension)
+                val customName = if (item.has("customName")) {
+                    item.optString("customName").takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 val deletedAt = if (item.has("deletedAt")) {
                     item.optLong("deletedAt", -1L).let { if (it < 0L) null else it }
                 } else {
@@ -62,6 +74,7 @@ internal class RecordingCatalogStorage(
                             duration = duration,
                             fileURL = fileUrl,
                             customName = customName,
+                            fileExtension = fileExtension,
                             deletedAt = deletedAt,
                         )
                     )
@@ -82,6 +95,39 @@ internal class RecordingCatalogStorage(
                 if (file.exists()) file.delete()
             }
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun resolveFileExtension(fileUrl: String, storedExtension: String?): String {
+        recordingExtensionOrNull(storedExtension)?.let { return it }
+        recordingExtensionOrNull(fileUrl)?.let { return it }
+        if (!fileUrl.startsWith("content://")) return recordingExtension(fileUrl)
+
+        val uri = Uri.parse(fileUrl)
+        try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index >= 0 && cursor.moveToFirst()) {
+                    recordingExtensionOrNull(cursor.getString(index))?.let { return it }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+
+        return try {
+            when (context.contentResolver.getType(uri)?.lowercase()) {
+                "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave" -> "wav"
+                "audio/mp4", "audio/m4a", "audio/x-m4a" -> "m4a"
+                else -> recordingExtension(fileUrl)
+            }
+        } catch (_: Throwable) {
+            recordingExtension(fileUrl)
         }
     }
 

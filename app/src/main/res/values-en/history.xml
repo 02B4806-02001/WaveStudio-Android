@@ -3,6 +3,11 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">Key updates in version %1$s:</string>
 
+    <string-array name="about_changelog_v0184">
+        <item>Redesigned Quick Settings with commonly used controls</item>
+        <item>Added a configurable maximum EQ gain</item>
+        <item>Improved recording format and sample-rate handling</item>
+    </string-array>
     <string-array name="about_changelog_v0183">
         <item>Added inverse-filter gain limiting for improved stability</item>
         <item>Refactored audio processing modules and code structure</item>

@@ -3,6 +3,11 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0184">
+        <item>重构快捷设置，集中常用控制选项</item>
+        <item>新增均衡器最大增益设置</item>
+        <item>优化录音格式与采样率处理</item>
+    </string-array>
     <string-array name="about_changelog_v0183">
         <item>新增反向滤波增益限制，提升处理稳定性</item>
         <item>重构音频处理模块，优化代码结构</item>

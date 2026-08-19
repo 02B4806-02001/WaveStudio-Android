@@ -682,6 +682,8 @@ fun EqPanel(
     sliderToLog: (v01: Float, min: Float, max: Float) -> Float,
     onGraphDragging: (Boolean) -> Unit,
     filterGain: Float,
+    gainLimitDb: Float,
+    onGainLimitDbChange: (Float) -> Unit,
     lowPassEnabled: Boolean,
     lowPassCutoff: Float,
     lowPassStageCutoffs: List<Float>,
@@ -739,9 +741,92 @@ fun EqPanel(
 
         val freqMin = 20f
         val freqMax = 20000f
-        val gainMin = -40f
-        val gainMax = 40f
+        val gainMin = -gainLimitDb
+        val gainMax = gainLimitDb
         val qMin = 0.2f
+        val presetGainLimits = remember { listOf(24f, 32f, 40f, 48f) }
+        var gainLimitMenuExpanded by remember { mutableStateOf(false) }
+        var showCustomGainLimitDialog by remember { mutableStateOf(false) }
+        var customGainLimitText by remember { mutableStateOf("") }
+        val gainLimitMatchesPreset = presetGainLimits.any { kotlin.math.abs(it - gainLimitDb) < 0.01f }
+        val gainLimitLabel = if (gainLimitMatchesPreset) {
+            stringResource(R.string.eq_gain_limit_value, gainLimitDb)
+        } else {
+            stringResource(R.string.eq_gain_limit_custom_value, gainLimitDb)
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.eq_gain_limit_label),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Box {
+                OutlinedButton(
+                    onClick = { gainLimitMenuExpanded = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(gainLimitLabel, style = MaterialTheme.typography.bodySmall)
+                }
+                DropdownMenu(
+                    expanded = gainLimitMenuExpanded,
+                    onDismissRequest = { gainLimitMenuExpanded = false },
+                ) {
+                    presetGainLimits.forEach { limitDb ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.eq_gain_limit_value, limitDb)) },
+                            onClick = {
+                                gainLimitMenuExpanded = false
+                                onGainLimitDbChange(limitDb)
+                            },
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.eq_gain_limit_custom)) },
+                        onClick = {
+                            gainLimitMenuExpanded = false
+                            customGainLimitText = String.format(Locale.US, "%.0f", gainLimitDb)
+                            showCustomGainLimitDialog = true
+                        },
+                    )
+                }
+            }
+        }
+
+        if (showCustomGainLimitDialog) {
+            AlertDialog(
+                onDismissRequest = { showCustomGainLimitDialog = false },
+                title = { Text(stringResource(R.string.eq_gain_limit_custom_title)) },
+                text = {
+                    OutlinedTextField(
+                        value = customGainLimitText,
+                        onValueChange = { customGainLimitText = it },
+                        singleLine = true,
+                        label = { Text(stringResource(R.string.eq_gain_limit_custom_hint)) },
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            customGainLimitText.trim().replace(",", ".").toFloatOrNull()?.let {
+                                onGainLimitDbChange(it)
+                            }
+                            showCustomGainLimitDialog = false
+                        },
+                    ) { Text(stringResource(R.string.common_confirm)) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCustomGainLimitDialog = false }) {
+                        Text(stringResource(R.string.common_cancel))
+                    }
+                },
+            )
+        }
 
         var selectedId by rememberSaveable { mutableStateOf(bands.firstOrNull()?.id ?: 0) }
         LaunchedEffect(bands) {
