@@ -1,4 +1,17 @@
 <resources>
+    <string name="spectrum_mode">频谱</string>
+    <string name="spectrum_waveform">波形</string>
+    <string name="spectrum_settings">频谱设置</string>
+    <string name="spectrum_latest">最新</string>
+    <string name="spectrum_overlay_drag">波形 · 拖动</string>
+    <string name="spectrum_overlay_size">大小</string>
+    <string name="spectrum_overlay_controls">时间 / 幅度</string>
+    <string name="spectrum_time_label">时间</string>
+    <string name="spectrum_amplitude_label">幅度</string>
+    <string name="spectrum_sensitivity">灵敏度 %1$d</string>
+    <string name="spectrum_min_frequency">最低频率 %1$.0f Hz</string>
+    <string name="spectrum_max_frequency">最高频率 %1$.0f Hz</string>
+    <string name="spectrum_time_seconds">时间窗口 %1$.0f 秒</string>
     <string name="app_name">WaveStudio</string>
 
     <string name="common_confirm">确定</string>

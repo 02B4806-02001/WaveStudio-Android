@@ -3,6 +3,11 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">Key updates in version %1$s:</string>
 
+    <string-array name="about_changelog_v0190">
+        <item>Added a fullscreen live spectrogram with waveform view switching</item>
+        <item>Added adjustable frequency range, time window, and sensitivity</item>
+        <item>Added a draggable, resizable waveform overlay</item>
+    </string-array>
     <string-array name="about_changelog_v0184">
         <item>Redesigned Quick Settings with commonly used controls</item>
         <item>Added a configurable maximum EQ gain</item>

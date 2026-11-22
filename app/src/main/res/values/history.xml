@@ -3,6 +3,11 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0190">
+        <item>新增全屏实时频谱，支持与波形视图切换</item>
+        <item>支持调节频率范围、时间窗口和灵敏度</item>
+        <item>支持拖动和缩放频谱上的波形浮窗</item>
+    </string-array>
     <string-array name="about_changelog_v0184">
         <item>重构快捷设置，集中常用控制选项</item>
         <item>新增均衡器最大增益设置</item>

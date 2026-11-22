@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="spectrum_mode">Spectrum</string>
+    <string name="spectrum_waveform">Waveform</string>
+    <string name="spectrum_settings">Spectrum settings</string>
+    <string name="spectrum_latest">Latest</string>
+    <string name="spectrum_overlay_drag">Waveform · Drag</string>
+    <string name="spectrum_overlay_size">Size</string>
+    <string name="spectrum_overlay_controls">Time / Amplitude</string>
+    <string name="spectrum_time_label">Time</string>
+    <string name="spectrum_amplitude_label">Amplitude</string>
+    <string name="spectrum_sensitivity">Sensitivity %1$d</string>
+    <string name="spectrum_min_frequency">Minimum frequency %1$.0f Hz</string>
+    <string name="spectrum_max_frequency">Maximum frequency %1$.0f Hz</string>
+    <string name="spectrum_time_seconds">Time window %1$.0f s</string>
     <!-- App -->
     <string name="app_name">WaveStudio</string>
 

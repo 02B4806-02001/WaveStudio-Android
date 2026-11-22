@@ -62,6 +62,8 @@ import android.media.MediaMuxer
 import java.nio.ByteBuffer
 
 class AudioEngineViewModel(application: Application) : AndroidViewModel(application) {
+    // Optional display consumer. It only copies samples; never changes the DSP buffers.
+    @Volatile internal var spectrumConsumer: LiveSpectrumModel? = null
     companion object {
         const val DEFAULT_EQ_Q = 0.4f
         const val DEFAULT_EQ_GAIN_LIMIT_DB = 40f
@@ -1337,6 +1339,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                             globalHighPassCutoffHz = _globalHighPassCutoff.value,
                         )
                         monitorRecordFilter.process(inBlock, filteredBlock, read)
+                        spectrumConsumer?.ingest(filteredBlock, read, sampleRate)
                         filteredBlockReady = true
 
                         if (shouldOutputFilteredPcm) {
@@ -1588,6 +1591,8 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             var lastWavPreset: TestSignalPreset? = null
             var wasWav = false
             var cycleOffset = 0L
+            var spectrumPreviewKey: List<Any>? = null
+            var spectrumPreviewSamples: FloatArray? = null
 
             while (isActive && _useTestSignal.value) {
                 val window = _windowMs.value
@@ -1671,6 +1676,34 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     targetPoints = displayTargetPoints
                 ).toFloatArray()
                 val filteredArray = filteredAll.toFloatArray()
+                spectrumConsumer?.let { consumer ->
+                    // Independent analysis window: do not change the existing preview/trigger window.
+                    val key = listOf(exportPreset().copy(windowMs = 0f, ampScale = 1f),
+                        _testSignalPreset.value, sampleRate, _globalHighPassEnabled.value,
+                        _globalHighPassCutoff.value, _eqGainLimitDb.value)
+                    if (key != spectrumPreviewKey || spectrumPreviewSamples == null) {
+                        val frameSize = SpectrumAnalysis.frameSize(sampleRate)
+                        val spectrumRaw = if (isWav && cachedWavResampled != null) {
+                            val source = cachedWavResampled
+                            FloatArray(frameSize) { source.getOrElse(it) { 0f } }
+                        } else {
+                            val preset = _testSignalPreset.value
+                            VvvfTestSignal.generateLineUv(
+                                sampleRate = sampleRate,
+                                windowMs = (frameSize + 1) * 1000f / sampleRate,
+                                baseHz = 50f,
+                                modulationAmp = preset.modulationAmp,
+                                carrierMultiple = preset.carrierMultiple,
+                            )
+                        }
+                        spectrumPreviewSamples = applyFiltersBiquad(
+                            spectrumRaw.toList(), sampleRate, lowPassEnabled.value,
+                            lowPassCutoff.value, highPassEnabled.value, highPassCutoff.value,
+                        ).toFloatArray()
+                        spectrumPreviewKey = key
+                    }
+                    consumer.preview(spectrumPreviewSamples!!, sampleRate)
+                }
                 val immersiveFiltered =
                     resampleLinearFloatArray(
                         filteredArray,
@@ -1950,6 +1983,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                             globalHighPassCutoffHz = globalHighPassCutoff.value,
                         )
                         monitorRecordFilter.process(inBlock, filteredBlock, samplesRead)
+                        spectrumConsumer?.ingest(filteredBlock, samplesRead, sampleRate)
                         filteredBlockReady = true
 
                         if (shouldOutputFilteredPcm) {

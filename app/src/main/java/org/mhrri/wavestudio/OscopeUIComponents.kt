@@ -145,6 +145,25 @@ fun ImmersiveScreen(
         else -> SimpleTriggerEngine.Mode.OFF.name
     }
 
+    var spectrumMode by rememberSaveable { mutableStateOf(false) }
+    if (spectrumMode) {
+        FullscreenSpectrumView(
+            audio = audioViewModel,
+            samples = if (triggerMode != SimpleTriggerEngine.Mode.OFF && vmTriggeredWindowValue.isNotEmpty()) vmTriggeredWindowValue else filteredSamples,
+            amplitude = filteredDisplayScale,
+            windowMs = gestureWindow,
+            ampMin = ampMin, ampMax = ampMax,
+            windowMin = windowMinMs, windowMax = windowMaxMs,
+            locked = landscapeLocked, onToggleLock = onToggleLock,
+            onAmplitude = onAmpScale,
+            onWindow = { onGestureWindow(it); onWindowMs(it) },
+            onWaveform = { spectrumMode = false },
+            onPortrait = { setLandscape(false) },
+            modifier = modifier,
+        )
+        return
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -281,6 +300,10 @@ fun ImmersiveScreen(
                     onClick = { setLandscape(false) },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 ) { Text(stringResource(R.string.mode_normal), color = Color.White) }
+
+                Spacer(Modifier.width(10.dp))
+
+                FullscreenModeMenu(false) { spectrumMode = it }
 
                 Spacer(Modifier.width(10.dp))
 
