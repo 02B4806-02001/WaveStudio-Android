@@ -19,6 +19,8 @@ data class RecordedClip(
     val fileExtension: String = recordingExtension(fileURL),
     /** 删除时间戳。null 表示未删除，非 null 表示已移入最近删除 */
     val deletedAt: Long? = null,
+    val details:String="",
+    val note:String="",
 ) {
     val mimeType: String
         get() = recordingMimeType(recordingExtension(fileURL, fileExtension))

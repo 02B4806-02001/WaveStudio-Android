@@ -641,6 +641,7 @@ internal fun PortraitSettingsSection(
     var presetResetConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     var showRecordList by rememberSaveable { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
     var renameTarget by remember { mutableStateOf<RecordedClip?>(null) }
     var renameText by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<RecordedClip?>(null) }
@@ -1299,7 +1300,10 @@ internal fun PortraitSettingsSection(
             onShareClick = { shareRecording(it) },
             onRenameClick = {
                 renameTarget = it
-                renameText = it.fileName.substringBeforeLast('.')
+                note=it.note
+                val base=it.fileName.substringBeforeLast('.')
+                val prev=state.recordings.filter{r->r.date<it.date}.maxByOrNull{r->r.date}
+                renameText=if(base.matches(Regex("录音 [0-9]+")))nextSection(prev?.customName.orEmpty())?:base else base
             },
             onDeleteClick = { deleteTarget = it },
             onBatchDelete = { list -> list.forEach { audioViewModel.deleteRecording(it.id) } },
@@ -1318,7 +1322,7 @@ internal fun PortraitSettingsSection(
         )
 
         RenameRecordingDialog(
-            clip = renameTarget,
+            clip = renameTarget, vm=audioViewModel,note=note,onNote={note=it},
             renameText = renameText,
             onRenameTextChange = { renameText = it },
             onDismiss = { renameTarget = null },
@@ -1326,6 +1330,7 @@ internal fun PortraitSettingsSection(
                 val trimmed = name.trim()
                 if (trimmed.isNotEmpty()) {
                     audioViewModel.renameRecording(clip.id, trimmed)
+                    audioViewModel.annotate(clip.id,note)
                 }
                 renameTarget = null
             },

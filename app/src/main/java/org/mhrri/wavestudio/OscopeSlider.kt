@@ -138,6 +138,7 @@ fun OscopeSlider(
     compact: Boolean = false,
     dragFractionTransform: ((Float) -> Float)? = null,
 ) {
+    val studio=LocalStudioHistory.current
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnValueChangeFinished by rememberUpdatedState(onValueChangeFinished)
     val currentDragFractionTransform by rememberUpdatedState(dragFractionTransform)
@@ -308,6 +309,7 @@ fun OscopeSlider(
                 interactionSource = interactionSource,
                 startDragImmediately = false,
                 onDragStarted = { startOffset ->
+                    studio?.profiles?.begin(studio.exportPreset())
                     isPressed = true
                     isDragging = true
                     dragFraction = when {
@@ -320,6 +322,7 @@ fun OscopeSlider(
                     isPressed = false
                     dragFraction = Float.NaN
                     currentOnValueChangeFinished?.invoke()
+                    studio?.profiles?.end(studio.exportPreset())
                 }
             )
             .padding(horizontal = OscopeSliderHorizontalPadding, vertical = OscopeSliderVerticalPadding)
@@ -405,3 +408,5 @@ fun OscopeSlider(
         }
     }
 }
+
+internal val LocalStudioHistory=androidx.compose.runtime.staticCompositionLocalOf<AudioEngineViewModel?>{null}

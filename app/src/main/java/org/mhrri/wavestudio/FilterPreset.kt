@@ -43,6 +43,11 @@ data class FilterPreset(
     // EQ
     val eqEnabled: Boolean,
     val eqBands: List<EqBandPreset>,
+    val outputScale:Float?=null,
+    val eqMax:Float?=null,
+    val globalHp:Boolean?=null,
+    val globalHz:Float?=null,
+    val unsupported:Boolean=false,
 ) {
     data class EqBandPreset(
         val id: Int,
@@ -56,6 +61,7 @@ data class FilterPreset(
     fun toJsonString(pretty: Boolean = true): String {
         val root = JSONObject()
         root.put("schemaVersion", schemaVersion)
+        root.put("globalHp",globalHp).put("globalHz",globalHz)
         if (!name.isNullOrBlank()) root.put("name", name)
 
         root.put(
@@ -95,12 +101,12 @@ data class FilterPreset(
             "display",
             JSONObject()
                 .put("windowMs", windowMs)
-                .put("ampScale", ampScale)
+                .put("ampScale", ampScale).put("outputScale",outputScale)
         )
         root.put(
             "gain",
             JSONObject()
-                .put("filterGain", filterGain)
+                .put("filterGain", filterGain).put("eqMax",eqMax)
                 .put("inverseGainLimitDb", inverseGainLimitDb)
         )
 
@@ -216,6 +222,11 @@ data class FilterPreset(
                 ampScale = display.optDouble("ampScale", 1.0).toFloat(),
                 eqEnabled = eq.optBoolean("enabled", false),
                 eqBands = eqBands,
+                outputScale=display.optDouble("outputScale").toFloat().takeIf{it.isFinite()},
+                eqMax=gain.optDouble("eqMax").toFloat().takeIf{it.isFinite()},
+                globalHp=if(root.has("globalHp")) root.optBoolean("globalHp") else null,
+                globalHz=root.optDouble("globalHz").toFloat().takeIf{it.isFinite()},
+                unsupported=root.optBoolean("linkedEnabled") || root.optBoolean("bypass") || eqBands.size>4 || schemaVersion>4,
             )
         }
     }

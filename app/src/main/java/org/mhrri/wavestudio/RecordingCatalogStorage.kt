@@ -20,6 +20,7 @@ internal class RecordingCatalogStorage(
             for (clip in recordings) {
                 val item = JSONObject()
                 item.put("id", clip.id)
+                item.put("details",clip.details).put("note",clip.note)
                 item.put("date", clip.date)
                 item.put("duration", clip.duration)
                 item.put("fileURL", clip.fileURL)
@@ -76,6 +77,7 @@ internal class RecordingCatalogStorage(
                             customName = customName,
                             fileExtension = fileExtension,
                             deletedAt = deletedAt,
+                            details=item.optString("details"),note=item.optString("note"),
                         )
                     )
                 }

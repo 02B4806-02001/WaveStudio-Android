@@ -412,6 +412,12 @@ internal class RtBiquadCascade(private var sampleRate: Int) {
         }
     }
 
+    // Only queried on an independent response-preview instance.
+    internal fun responseSections() = listOf(
+        (if(lastGlobalHpEnabled) listOf(globalHpCoef) else emptyList()) + hpCoefs + lpCoefs,
+        hpInverseCoefs + lpInverseCoefs, eqCoefs
+    )
+
     fun resetState() {
         lpZ1.fill(0f); lpZ2.fill(0f)
         hpZ1.fill(0f); hpZ2.fill(0f)

@@ -63,6 +63,14 @@ fun OscopeApp(
     modifier: Modifier = Modifier,
     audioViewModel: AudioEngineViewModel = viewModel()
 ) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalStudioHistory provides audioViewModel){
+        StudioScreen(modifier,audioViewModel)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
+@Composable
+private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
     val context = LocalContext.current
 
     // 系统 Toast：强制居中 + 文本居中（你说的“气泡”）
@@ -622,15 +630,17 @@ fun OscopeApp(
         }
     }
 
-    // ViewModel 的 ampScale 变化时（例如重置/加载），如果用户还没改过各自缩放，则跟随
-    LaunchedEffect(ampScale) {
-        if (abs(rawDisplayScale - ampScale) < 1e-4f) rawDisplayScale = ampScale.coerceIn(ampMin, ampMax)
-        if (abs(filteredDisplayScale - ampScale) < 1e-4f) filteredDisplayScale = ampScale.coerceIn(ampMin, ampMax)
-    }
+    val frame by audioViewModel.frame.collectAsStateWithLifecycle()
+    val options by audioViewModel.options.collectAsStateWithLifecycle()
+    val outputScale by audioViewModel.outputScale.collectAsStateWithLifecycle()
+    LaunchedEffect(ampScale){rawDisplayScale=ampScale}
+    LaunchedEffect(outputScale){filteredDisplayScale=outputScale}
+    val inScale=if(options.autoIn && !useTestSignal)frame.scaleIn else rawDisplayScale
+    val outScale=if(options.autoOut && !useTestSignal)frame.scaleOut else filteredDisplayScale
 
     // 竖屏标题用：仅显示内容做轻微低通，交互/波形绘制保持连续
-    val rawScaleDisplay = rememberDisplayLowPass(rawDisplayScale, resetKey = "rawScale", alpha = 0.22f, snapThreshold = 0.01f)
-    val filteredScaleDisplay = rememberDisplayLowPass(filteredDisplayScale, resetKey = "filteredScale", alpha = 0.22f, snapThreshold = 0.01f)
+    val rawScaleDisplay = rememberDisplayLowPass(inScale, resetKey = "rawScale", alpha = 0.22f, snapThreshold = 0.01f)
+    val filteredScaleDisplay = rememberDisplayLowPass(outScale, resetKey = "filteredScale", alpha = 0.22f, snapThreshold = 0.01f)
     val rawScaleText = String.format(Locale.US, "%.2f", snapAmp(rawScaleDisplay))
     val filteredScaleText = String.format(Locale.US, "%.2f", snapAmp(filteredScaleDisplay))
 
@@ -760,7 +770,8 @@ fun OscopeApp(
 
     LaunchedEffect(ampScale) { if (!gestureOverlayVisible) gestureAmp = ampScale }
     LaunchedEffect(windowMs) { if (!gestureOverlayVisible) gestureWindow = windowMs }
-    val currentWindowMs by rememberUpdatedState(windowMs)
+    val shownWindow = if(options.timebase && frame.span>0) frame.span else windowMs
+    val currentWindowMs by rememberUpdatedState(shownWindow)
     val currentRawDisplayScale by rememberUpdatedState(rawDisplayScale)
     val currentFilteredDisplayScale by rememberUpdatedState(filteredDisplayScale)
 
@@ -1253,6 +1264,7 @@ fun OscopeApp(
 
                 Spacer(Modifier.width(8.dp))
 
+                if(options.meters) LevelStrip(frame.inputLevel,audioViewModel::clearPeaks)
                 // Height control
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -1314,6 +1326,8 @@ fun OscopeApp(
                                         val k = 0.6f // tweak: lower => less sensitive
                                         val factor = exp(dy01 * k)
                                         rawDisplayScale = (currentRawDisplayScale * factor).coerceIn(ampMin, ampMax)
+                                        audioViewModel.updateAmpSlider(rawDisplayScale)
+                                        if(options.autoIn)audioViewModel.configure(options.copy(autoIn=false))
                                     }
                                     2 -> {
                                         val dx01 = (dx * invW).coerceIn(-1f, 1f)
@@ -1328,12 +1342,13 @@ fun OscopeApp(
                         )
                     }
             ) {
-                LiveWaveformView(
-                    samplesFlow = audioViewModel.rawWaveform,
-                    ampScale = rawDisplayScale,
+                val original by audioViewModel.rawWaveform.collectAsStateWithLifecycle()
+                WaveformView(
+                    samples = if(useTestSignal) original else frame.raw,
+                    ampScale = inScale,
                     lineColor = Color.Blue,
-                    showReference = showRefWaveforms,
-                    referenceAmpNormalized = rawDisplayScale.coerceAtLeast(1e-4f),
+                    showReferenceWhenBelow1x = showRefWaveforms,
+                    referenceAmpNormalized = inScale.coerceAtLeast(1e-4f),
                     referenceColor = Color(0x22000000),
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1353,6 +1368,7 @@ fun OscopeApp(
 
                 Spacer(Modifier.width(8.dp))
 
+                if(options.meters) LevelStrip(frame.outputLevel,audioViewModel::clearPeaks)
                 // Height control
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -1412,6 +1428,8 @@ fun OscopeApp(
                                         val k = 0.6f // tweak: lower => less sensitive
                                         val factor = exp(dy01 * k)
                                         filteredDisplayScale = (currentFilteredDisplayScale * factor).coerceIn(ampMin, ampMax)
+                                        audioViewModel.outputScale.value=filteredDisplayScale
+                                        if(options.autoOut)audioViewModel.configure(options.copy(autoOut=false))
                                     }
                                     2 -> {
                                         val dx01 = (dx * invW).coerceIn(-1f, 1f)
@@ -1431,18 +1449,18 @@ fun OscopeApp(
                     vmTriggeredWindow else filteredWaveSamples
 
                 WaveformView(
-                    samples = displayFilteredSamples,
-                    ampScale = filteredDisplayScale,
+                    samples = if(useTestSignal)displayFilteredSamples else frame.output,
+                    ampScale = outScale,
                     lineColor = Color.Red,
                     showReferenceWhenBelow1x = showRefWaveforms,
-                    referenceAmpNormalized = filteredDisplayScale.coerceAtLeast(1e-4f),
+                    referenceAmpNormalized = outScale.coerceAtLeast(1e-4f),
                     referenceColor = Color(0x22FF0000),
                     referenceDashed = true,
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
-            CaptureDiagnosticsLine(audioViewModel = audioViewModel)
+            StudioBar(audioViewModel,normalTriggerEnabled){normalTriggerEnabled=!normalTriggerEnabled}
 
             // 竖屏波形手势浮层：已移除（改为显示在标题括号里）
             // if (portraitOverlayVisible && portraitOverlayText.isNotBlank()) {
@@ -1508,7 +1526,7 @@ fun OscopeApp(
                 highPassInverseStageCutoffs = highPassInverseStageCutoffs,
                 highPassInverseOrder = highPassInverseOrder,
                 inverseGainLimitDb = inverseGainLimitDb,
-                windowMs = windowMs,
+                windowMs = shownWindow,
                 filterGain = filterGain,
                 eqEnabled = eqEnabled,
                 eqGainLimitDb = eqGainLimitDb,

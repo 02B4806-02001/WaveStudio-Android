@@ -595,6 +595,7 @@ internal fun RecordingsListDialog(
 
 @Composable
 internal fun RenameRecordingDialog(
+    vm:AudioEngineViewModel,note:String,onNote:(String)->Unit,
     clip: RecordedClip?,
     renameText: String,
     onRenameTextChange: (String) -> Unit,
@@ -607,12 +608,16 @@ internal fun RenameRecordingDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.rename_title)) },
         text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(8.dp)){
             OutlinedTextField(
                 value = renameText,
                 onValueChange = onRenameTextChange,
                 singleLine = true,
                 label = { Text(stringResource(R.string.file_name_label)) },
             )
+            OutlinedTextField(note,onNote,label={Text("备注")})
+            TakeDetails(vm,target)
+            }
         },
         confirmButton = {
             TextButton(

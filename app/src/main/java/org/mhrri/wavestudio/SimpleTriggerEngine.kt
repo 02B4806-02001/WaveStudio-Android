@@ -87,6 +87,9 @@ internal class SimpleTriggerEngine(
     private var lastGlobalBase = Long.MIN_VALUE
     private var estimatedPeriodSamples = 0
     private var estimatedPeriodExactSamples = 0f
+    private var alternatePeriod = 0f
+    private var alternateObservations = 0
+    private var alternateSince = 0L
     private var lastScoredPeriodSamples = 0
     private var lastAssistPhaseOffsetSamples = Int.MIN_VALUE
     private var currentCorrScopeWeight = 0f
@@ -644,8 +647,16 @@ internal class SimpleTriggerEngine(
             bestAssistPhaseOffset = selectedCandidate.assistPhaseOffset
         }
 
+        // On a sweep the prediction can lag all observed edges. A clear
+        // correlation winner with a second edge roughly one cycle away
+        // provides stronger evidence than the stale prediction.
+        val consistentEdges = usedUnscopedAssistFallback && candidateScoreGap > .12f &&
+            assistAnchors.any { edge ->
+                abs(abs(edge - bestAnchor) - estimatedPeriodSamples) < estimatedPeriodSamples * .25f
+            }
         val requiresProvisionalConfirmation =
             usedUnscopedAssistFallback &&
+                !consistentEdges &&
                 scoredCandidates.size > 1 &&
                 bestScore < MINIMUM_UNSCOPED_OBSERVATION_CONFIDENCE
         if (requiresProvisionalConfirmation) {
@@ -1078,7 +1089,7 @@ internal class SimpleTriggerEngine(
         val scheduledUpdate =
             processFrame == 1 ||
                 previousCorrScopeWeight >= PERIOD_ESTIMATE_EVERY_FRAME_WEIGHT ||
-                processFrame % 8 == 0
+            processFrame % 8 == 0 || alternateObservations > 0
         val shouldReleaseLowAssist = usingLowFrequencyAssist &&
             assistedCrossingFrequencyHz(sampleRateHz) >
             LOW_FREQUENCY_ASSIST_EXIT_HZ * LOW_FREQUENCY_FAST_EXIT_RATIO
@@ -1243,12 +1254,31 @@ internal class SimpleTriggerEngine(
             val previousExact =
                 estimatedPeriodExactSamples.takeIf { it > 0f }
                     ?: estimatedPeriodSamples.toFloat()
+            // A ramp can outrun the low-frequency smoother. Reject isolated octave
+            // jumps, but allow a persistent new period to replace a stale estimate.
+            val sparseTransition = estimatorChanged && previousExact > 0f &&
+                candidate > previousExact * 8 && candidate * 2 > sourceCount
+            if (usedLowFrequencyAssist && previousExact > 0f &&
+                (sparseTransition || (!estimatorChanged && candidate / previousExact !in .70f..1.30f))
+            ) {
+                alternateObservations =
+                    if (abs(candidate - alternatePeriod) < candidate * .08f) alternateObservations + 1 else 1
+                alternatePeriod = candidate
+                if (alternateObservations == 1) alternateSince = lastGlobalBase
+                // Less than two cycles in the probe: require four cycles of
+                // consistent evidence before abandoning a high-frequency lock.
+                if (sparseTransition && lastGlobalBase - alternateSince < 4 * candidate) return
+            } else alternateObservations = 0
             estimatedPeriodExactSamples =
                 if (previousExact > 0f && !estimatorChanged) {
                     if (usedLowFrequencyAssist) {
                         val ratio = candidate / previousExact
                         if (ratio in 0.70f..1.30f) {
                             previousExact * 0.82f + candidate * 0.18f
+                        } else if (alternateObservations >= 3 &&
+                            lastGlobalBase - alternateSince >= sampleRateHz * .15f) {
+                            alternateObservations = 0
+                            candidate
                         } else {
                             previousExact
                         }
@@ -1854,6 +1884,8 @@ internal class SimpleTriggerEngine(
         lastGlobalBase = Long.MIN_VALUE
         estimatedPeriodSamples = 0
         estimatedPeriodExactSamples = 0f
+        alternateObservations = 0
+        alternatePeriod = 0f
         lastScoredPeriodSamples = 0
         lastAssistPhaseOffsetSamples = Int.MIN_VALUE
         currentCorrScopeWeight = 0f

@@ -338,7 +338,7 @@ private fun RecordingCard(
                     }
 
                     Text(
-                        text = "${recording.dateText} · ${recording.durationText}s",
+                        text = "${recording.dateText} · ${recording.durationText}s"+if(recording.note.isBlank())"" else "\n"+recording.note,
                         style = MaterialTheme.typography.bodySmall,
                         color = headlineColor.copy(alpha = 0.78f),
                     )
@@ -385,7 +385,7 @@ private fun RecordingCard(
 
             if (expanded) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onRenameClick(recording) }) { Text(stringResource(R.string.rename_title)) }
+                    TextButton(onClick = { onRenameClick(recording) }) { Text("详情 / "+stringResource(R.string.rename_title)) }
                     TextButton(onClick = { onDeleteClick(recording) }) { Text(stringResource(R.string.action_delete)) }
                 }
             }
