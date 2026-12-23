@@ -3,6 +3,16 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">Key updates in version %1$s:</string>
 
+    <string-array name="about_changelog_v0200">
+        <item>Improved trigger tracking and synchronized both waveforms to the output signal</item>
+        <item>Added frequency, period, and level readings, an automatic timebase, and independent auto-scaling for each waveform</item>
+        <item>Pause the display to review recent waveforms while monitoring and recording continue</item>
+        <item>Added a combined frequency response graph, a local preset library, A/B comparison, undo, and redo</item>
+        <item>Choose and remember input and output devices, with safeguards for pickup and headphone disconnections</item>
+        <item>Added pre-roll, manual segment recording, markers, suggested names for consecutive segments, and notes</item>
+        <item>Added 256 kbps AAC recording, estimated storage per three minutes, and remaining recording time</item>
+        <item>Recordings now include processing settings. After an interruption, the app attempts to recover audio saved to disk</item>
+    </string-array>
     <string-array name="about_changelog_v0190">
         <item>Added a fullscreen live spectrogram with waveform view switching</item>
         <item>Added adjustable frequency range, time window, and sensitivity</item>

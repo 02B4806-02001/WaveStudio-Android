@@ -3,6 +3,16 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0200">
+        <item>优化触发跟踪，输入和输出波形以输出信号为基准同步显示</item>
+        <item>新增基频、周期和电平显示，支持自动时基和两路独立自动缩放</item>
+        <item>暂停波形后可回看历史信号，监听和录音继续运行</item>
+        <item>新增综合频响图和本地预设库，支持 A/B 对比、撤销和重做</item>
+        <item>可选择并记忆输入输出设备，支持拾音器和耳机断连保护</item>
+        <item>新增回溯录音、手动区间录音和打点，支持连续区间命名和备注</item>
+        <item>新增 AAC 256 kbps 录音，可查看每 3 分钟预计占用空间和剩余可录时长</item>
+        <item>录音时自动保存处理参数，异常中断后可尝试恢复已写入的音频</item>
+    </string-array>
     <string-array name="about_changelog_v0190">
         <item>新增全屏实时频谱，支持与波形视图切换</item>
         <item>支持调节频率范围、时间窗口和灵敏度</item>
