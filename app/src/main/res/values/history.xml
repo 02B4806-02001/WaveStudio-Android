@@ -3,6 +3,13 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0201">
+        <item>修复电平条遮挡读数、波形倍率显示不准和历史回看错位的问题</item>
+        <item>修复同名预设覆盖后仍应用旧参数的问题，临时 A/B 对比不再影响撤销记录</item>
+        <item>改进回溯录音的参数时间轴和异常恢复，无法确认外部保存成功时保留应用内副本</item>
+        <item>监听前先确认输出设备，增强耳机断连保护</item>
+        <item>修复错误提示遮挡录音按钮的问题，完善工具面板中英文显示</item>
+    </string-array>
     <string-array name="about_changelog_v0200">
         <item>优化触发跟踪，输入和输出波形以输出信号为基准同步显示</item>
         <item>新增基频、周期和电平显示，支持自动时基和两路独立自动缩放</item>

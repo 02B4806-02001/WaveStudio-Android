@@ -3,6 +3,13 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">Key updates in version %1$s:</string>
 
+    <string-array name="about_changelog_v0201">
+        <item>Fixed overlapping level readings, incorrect waveform scale labels, and misaligned waveform history</item>
+        <item>Overwritten presets now apply the latest settings. Temporary A/B comparisons no longer affect undo history</item>
+        <item>Improved pre-roll settings history and recording recovery. The app keeps a local copy if it cannot verify an external save</item>
+        <item>Monitoring now checks the output device before playing audio and handles headphone disconnections more reliably</item>
+        <item>Kept recording controls visible when errors occur and improved Chinese and English labels in the tools panel</item>
+    </string-array>
     <string-array name="about_changelog_v0200">
         <item>Improved trigger tracking and synchronized both waveforms to the output signal</item>
         <item>Added frequency, period, and level readings, an automatic timebase, and independent auto-scaling for each waveform</item>
