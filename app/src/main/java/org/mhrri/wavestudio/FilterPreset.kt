@@ -226,8 +226,19 @@ data class FilterPreset(
                 eqMax=gain.optDouble("eqMax").toFloat().takeIf{it.isFinite()},
                 globalHp=if(root.has("globalHp")) root.optBoolean("globalHp") else null,
                 globalHz=root.optDouble("globalHz").toFloat().takeIf{it.isFinite()},
-                unsupported=root.optBoolean("linkedEnabled") || root.optBoolean("bypass") || eqBands.size>4 || schemaVersion>4,
-            )
+                unsupported = root.optBoolean("linkedEnabled") || root.optBoolean("bypass") ||
+                    eqBands.any { it.id !in 0..3 || it.type !in setOf("PEAK", "LOW_SHELF", "HIGH_SHELF") } ||
+                    eqBands.size > 4 || schemaVersion > 4,
+            ).also { preset ->
+                // JSON strings such as "NaN" or an overflowing exponent can survive optDouble.
+                val values = listOf(preset.filterGain, preset.windowMs, preset.ampScale,
+                    preset.inverseGainLimitDb, lowPassCutoff, highPassCutoff, lowPassInverseCutoff,
+                    highPassInverseCutoff) + preset.lowPassStageCutoffsHz + preset.highPassStageCutoffsHz +
+                    preset.lowPassInverseStageCutoffsHz + preset.highPassInverseStageCutoffsHz
+                require(values.all { it.isFinite() } && eqBands.all {
+                    it.freqHz.isFinite() && it.gainDb.isFinite() && it.q.isFinite()
+                }) { "Invalid preset value" }
+            }
         }
     }
 }

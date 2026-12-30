@@ -129,8 +129,11 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         RecordingCatalogStorage(getApplication(), settingsPrefs)
     }
 
-    private fun persistRecordingsToPrefs() {
-        recordingCatalogStorage.save(_allRecordings.value)
+    @Synchronized
+    private fun persistRecordingsToPrefs(durable: Boolean = false): Boolean {
+        val ok = recordingCatalogStorage.save(_allRecordings.value, durable)
+        if (!ok) _engineError.value = "录音列表未能写入，请检查存储空间"
+        return ok
     }
 
     private fun restorePersistedRecordings() {
@@ -185,11 +188,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         var didWork = false
 
         while (true) {
-            val outIndex = try {
-                codec.dequeueOutputBuffer(info, waitUs)
-            } catch (_: Throwable) {
-                return false
-            }
+            val outIndex = codec.dequeueOutputBuffer(info, waitUs)
             when {
                 outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                     return didWork
@@ -216,6 +215,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     codec.releaseOutputBuffer(outIndex, false)
                     didWork = true
                     if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        encoderEnded = true
                         return false
                     }
                 }
@@ -728,6 +728,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     private var recordingTrackIndex: Int = -1
     private var recordingMuxerStarted: Boolean = false
     private var recordingPtsUs: Long = 0L
+    private var encoderEnded = false
 
     // WAV (raw PCM) recording
     @Volatile
@@ -744,38 +745,84 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     private val recordingLifecycleLock = Any()
     @Volatile
     private var recordingFinalizing = false
+    internal val saving = MutableStateFlow(false)
 
-    // stopRecording 时的后台收尾任务，避免 UI 卡死
-    @Volatile
-    private var recordingStopJob: Job? = null
+    // The recording owns its queue until all accepted samples and the catalog are safe.
+    // Finalization may outlive the activity during an external file copy.
+    private val recordingScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO)
 
     private fun launchReservedRecordingFinalization() {
-        recordingStopJob = viewModelScope.launch(Dispatchers.Default) {
+        saving.value = true
+        recordingScope.launch {
             try {
-                stopRecordingInternalBlocking()
+                val pending = synchronized(feedLock) {
+                    writer?.close()
+                    writer = null
+                    writeJob.also { writeJob = null }
+                }
+                pending?.join()
+                runCatching { safetyCopy?.close() }
+                safetyCopy = null
+                finishRecording()
+            } catch (e: Exception) {
+                Log.e("WaveStudio", "Recording finalization failed", e)
+                _engineError.value = "录音保存中断，请检查录音列表"
             } finally {
                 synchronized(recordingLifecycleLock) {
                     recordingFinalizing = false
+                    saving.value = false
                 }
-                recordingStopJob = null
             }
         }
     }
 
-    private fun requestRecordingFinalization(markRecordingStopped: Boolean = false) {
-        val shouldFinalize = synchronized(recordingLifecycleLock) {
-            if (markRecordingStopped) _isRecording.value = false
-            if (recordingFinalizing) {
-                false
-            } else {
-                recordingFinalizing = true
-                true
-            }
-        }
-        if (shouldFinalize) launchReservedRecordingFinalization()
-    }
-
+    private val monitorLock = Any()
     private var monitorTrack: AudioTrack? = null
+
+    private fun stopMonitor(): Unit = synchronized(monitorLock) {
+        _isMonitoring.value = false
+        val track = monitorTrack ?: return@synchronized
+        monitorTrack = null
+        routes.detach(track)
+        runCatching { track.setVolume(0f); track.pause(); track.flush() }
+        runCatching { track.release() }
+    }
+
+    private fun writeMonitor(out: ShortArray?, silence: ShortArray, count: Int) {
+        if (!_isMonitoring.value) return
+        synchronized(monitorLock) {
+            if (!_isMonitoring.value) return
+            try {
+                val track = monitorTrack ?: run {
+                    val minOut = AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT)
+                    check(minOut > 0)
+                    AudioTrack(
+                        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                        AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
+                        max(minOut * 4, (sampleRate / 50) * 8),
+                        AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE
+                    ).also {
+                        monitorTrack = it
+                        routes.attach(it)
+                    }
+                }
+                val pcm = if (routes.canPlay(track) && out != null) out else silence
+                var offset = 0
+                while (offset < count) {
+                    val n = track.write(pcm, offset, count - offset, AudioTrack.WRITE_NON_BLOCKING)
+                    check(n >= 0) { "AudioTrack.write: $n" }
+                    if (n == 0) break
+                    offset += n
+                }
+            } catch (e: Exception) {
+                stopMonitor()
+                _engineError.value = "监听失败：${e.message}"
+            }
+        }
+    }
 
     private val playbackController = Media3AudioPlaybackController(
         scope = viewModelScope,
@@ -899,13 +946,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         if (next) {
             // 切到测试波形：停止采集/监听/录音/播放，并启动测试协程
             stopPlayback()
-            monitorTrack?.let {
-                try {
-                    it.release()
-                } catch (_: Throwable) {
-                }
-            }
-            monitorTrack = null
             stopImportedSignalInput()
             stopEngine()
             startVvvfTestJob()
@@ -988,7 +1028,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun stopImportedSignalInput() {
-        if(_useImportedSignal.value){streamNow=null;frozen=null;frame.value=ScopeFrame()}
+        if (_useImportedSignal.value) clearScope()
         _useImportedSignal.value = false
         _importedSignalPaused.value = false
         importedSeekRequestBytes = null
@@ -997,21 +1037,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         stopImportedSignalJob()
         resetTriggerPipeline()
         if (_isRecording.value) stopRecording()
-        monitorTrack?.let {
-            try {
-                it.pause()
-            } catch (_: Throwable) {
-            }
-            try {
-                it.flush()
-            } catch (_: Throwable) {
-            }
-            try {
-                it.release()
-            } catch (_: Throwable) {
-            }
-        }
-        monitorTrack = null
+        stopMonitor()
         _isRunning.value = false
         _audioInputAlive.value = false
         _lastReadSamples.value = 0
@@ -1042,7 +1068,13 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         try {
-            val preferred=if(local) routes.devices(true).firstOrNull{it.type==android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC} else routes.selected(true)
+            val preferred = if (local) {
+                routes.devices(true).firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC }
+            } else routes.selected(true)
+            if (local && preferred == null) {
+                _engineError.value = "本机麦克风不可用"
+                return
+            }
             if(!local && preferred==null) when(routes.prefs.getInt("missing",2)){
                 0->{_engineError.value="请连接拾音器"; return}
                 1->{startEngine(context,true); if(_isRunning.value)_engineError.value="未连接拾音器，使用本机"; return}
@@ -1116,7 +1148,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             monitorRecordFilter = RtBiquadCascade(sampleRate)
             resetTriggerPipeline()
             val captureBufferBytes = chosenBufferBytes ?: return
-            val monitorTargetBlockBytes = (sampleRate / 50) * 2 // 20ms, mono 16bit
             if (requestedRate != sampleRate) {
                 _engineError.value = "设备不支持 ${requestedRate}Hz，已自动切换到 ${sampleRate}Hz"
             } else {
@@ -1146,6 +1177,8 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     "WaveStudio",
                     "startRecording did not enter RECORDSTATE_RECORDING; state=${record.state}, recState=${record.recordingState}"
                 )
+                stopEngine()
+                return
             }
 
             Log.i(
@@ -1171,63 +1204,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
                 val shortBuf = ShortArray(captureBufferBytes / 2)
                 val readBlockSamples = (sampleRate / 50).coerceAtLeast(64).coerceAtMost(shortBuf.size)
-
-                // 监听输出：尽量低延迟
-                fun ensureMonitorStarted(): AudioTrack? {
-                    if (!_isMonitoring.value) {
-                        monitorTrack?.let {
-                            try {
-                                it.pause()
-                            } catch (_: Throwable) {
-                            }
-                            try {
-                                it.flush()
-                            } catch (_: Throwable) {
-                            }
-                            try {
-                                it.release()
-                            } catch (_: Throwable) {
-                            }
-                        }
-                        monitorTrack = null
-                        return null
-                    }
-                    if (monitorTrack != null) return monitorTrack
-
-                    val minOut = AudioTrack.getMinBufferSize(
-                        sampleRate,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT
-                    )
-                    if (minOut <= 0) return null
-
-                    val attrs = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                    val format = AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-
-                    // 给监听更大的缓冲避免噼啪（underrun）；minOut 通常偏小
-                    val outBufferBytes = max(minOut * 4, monitorTargetBlockBytes * 4)
-                    val track = AudioTrack(
-                        attrs,
-                        format,
-                        outBufferBytes,
-                        AudioTrack.MODE_STREAM,
-                        AudioManager.AUDIO_SESSION_ID_GENERATE
-                    )
-                    try {
-                        routes.attach(track)
-                        track.play()
-                    } catch (_: Throwable) {
-                    }
-                    monitorTrack = track
-                    return track
-                }
 
                 // 预分配滤波 block 的 float 缓冲，避免每次都 new ArrayList (会造成 GC，形成周期性噼啪)
                 val inBlock = FloatArray(shortBuf.size)
@@ -1368,31 +1344,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     }
 
                     // 监听：尽早写 PCM 到 AudioTrack（减少延迟、避免后面处理阻塞）
-                    val track = ensureMonitorStarted()
-                    if (track != null) {
-                        try {
-                            // 监听：强制使用滤波后的数据（如果滤波失败，则静音这一帧，避免“回退原始”造成听感错乱）
-                            val out = filteredOutShort
-                            val pcm = out ?: monitorSilence
-                            var offset = 0
-                            while (offset < read) {
-                                val written = track.write(pcm, offset, read - offset, AudioTrack.WRITE_NON_BLOCKING)
-                                if (written > 0) {
-                                    offset += written
-                                } else if (written == 0) {
-                                    break
-                                } else {
-                                    throw IllegalStateException("AudioTrack.write failed: $written")
-                                }
-                            }
-                        } catch (_: Throwable) {
-                            try {
-                                track.release()
-                            } catch (_: Throwable) {
-                            }
-                            monitorTrack = null
-                        }
-                    }
+                    writeMonitor(filteredOutShort, monitorSilence, read)
 
                     var maxAbs = 0
                     for (i in 0 until read) {
@@ -1621,6 +1573,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     }
                     consumer.preview(spectrumPreviewSamples!!, sampleRate)
                 }
+                if (!isActive || !_useTestSignal.value) break
                 val immersiveFiltered =
                     resampleLinearFloatArray(
                         filteredArray,
@@ -1675,6 +1628,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun stopVvvfTestJob() {
         testJob?.cancel()
+        if (testJob != null) clearScope()
         testJob = null
         resetTriggerPipeline()
     }
@@ -1718,62 +1672,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 val filteredBlock = FloatArray(inBlock.size)
                 var filteredOutShort: ShortArray? = null
                 val monitorSilence = ShortArray(inBlock.size)
-
-                fun ensureMonitorStarted(): AudioTrack? {
-                    if (!_isMonitoring.value) {
-                        monitorTrack?.let {
-                            try {
-                                it.pause()
-                            } catch (_: Throwable) {
-                            }
-                            try {
-                                it.flush()
-                            } catch (_: Throwable) {
-                            }
-                            try {
-                                it.release()
-                            } catch (_: Throwable) {
-                            }
-                        }
-                        monitorTrack = null
-                        return null
-                    }
-                    if (monitorTrack != null) return monitorTrack
-
-                    val minOut = AudioTrack.getMinBufferSize(
-                        sampleRate,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT
-                    )
-                    if (minOut <= 0) return null
-
-                    val attrs = AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                    val format = AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-
-                    val monitorTargetBlockBytes = (sampleRate / 50) * 2
-                    val outBufferBytes = max(minOut * 4, monitorTargetBlockBytes * 4)
-                    val track = AudioTrack(
-                        attrs,
-                        format,
-                        outBufferBytes,
-                        AudioTrack.MODE_STREAM,
-                        AudioManager.AUDIO_SESSION_ID_GENERATE
-                    )
-                    try {
-                        routes.attach(track)
-                        track.play()
-                    } catch (_: Throwable) {
-                    }
-                    monitorTrack = track
-                    return track
-                }
 
                 val chunkSize = inBlock.size
                 val chunkDurationMs = (chunkSize * 1000L / sampleRate).coerceAtLeast(8L)
@@ -1923,37 +1821,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                         filteredOutShort = null
                     }
 
-                    val track = ensureMonitorStarted()
-                    if (track != null) {
-                        try {
-                            val out = filteredOutShort
-                            val pcm = out ?: monitorSilence
-                            var offset = 0
-                            while (offset < samplesRead) {
-                                val written =
-                                    track.write(
-                                        pcm,
-                                        offset,
-                                        samplesRead - offset,
-                                        AudioTrack.WRITE_NON_BLOCKING,
-                                    )
-                                if (written > 0) {
-                                    offset += written
-                                } else if (written == 0) {
-                                    break
-                                } else {
-                                    throw IllegalStateException("AudioTrack.write failed: $written")
-                                }
-                            }
-                        } catch (_: Throwable) {
-                            try {
-                                track.release()
-                            } catch (_: Throwable) {
-                            }
-                            monitorTrack = null
-                        }
-                    }
-
+                    writeMonitor(filteredOutShort, monitorSilence, samplesRead)
                     if(filteredBlockReady) feedStudio(stream,inBlock,filteredBlock,samplesRead)
 
                     // Imported loop keeps a stable real-time cadence regardless of monitor write mode.
@@ -1961,9 +1829,15 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                         (samplesRead * 1000L / sampleRate).coerceAtLeast(1L)
                 }
             } finally {
-                _isRunning.value = false
-                resetTriggerPipeline()
-                importedSignalJob = null
+                runCatching { raf?.close() }
+                if (isActive && importedSignalData === data) {
+                    stopRecording()
+                    stopMonitor()
+                    _isRunning.value = false
+                    _useImportedSignal.value = false
+                    resetTriggerPipeline()
+                    importedSignalJob = null
+                }
             }
         }
     }
@@ -2145,9 +2019,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     fun stopEngine() {
         routes.stopped()
-        frame.value=ScopeFrame()
-        streamNow=null
-        frozen=null
+        clearScope()
         _isRunning.value = false
         resetTriggerPipeline()
 
@@ -2160,25 +2032,8 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         captureJob?.cancel()
         captureJob = null
 
-        // stop monitor
-        monitorTrack?.let {
-            try {
-                it.pause()
-            } catch (_: Throwable) {
-            }
-            try {
-                it.flush()
-            } catch (_: Throwable) {
-            }
-            try {
-                it.release()
-            } catch (_: Throwable) {
-            }
-        }
-        monitorTrack = null
-
-        // stop recording if any (don't block)
-        requestRecordingFinalization(markRecordingStopped = true)
+        stopMonitor()
+        stopRecording()
 
         // stop playback
         stopPlayback()
@@ -2207,13 +2062,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         stopPlayback()
-        monitorTrack?.let {
-            try {
-                it.release()
-            } catch (_: Throwable) {
-            }
-        }
-        monitorTrack = null
         try {
             monitorRecordFilter.resetState()
         } catch (_: Throwable) {
@@ -2221,14 +2069,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         stopVvvfTestJob()
         stopImportedSignalInput()
         stopEngine()
-        // Wait for the already reserved finalizer instead of cancelling it midway. Then run
-        // one idempotent cleanup pass outside viewModelScope before it is cancelled.
-        kotlinx.coroutines.runBlocking {
-            recordingStopJob?.join()
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Default) {
-                stopRecordingInternalBlocking()
-            }
-        }
         super.onCleared()
     }
 
@@ -2318,6 +2158,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun persistAppSettings() {
+        if (previewOrigin != null) return
         settingsPrefs.edit()
             .putString(KEY_RECORDING_FORMAT, _recordingFormat.value.name)
             .putInt(KEY_RECORDING_SAMPLE_RATE, _recordingSampleRate.value)
@@ -2336,6 +2177,27 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     fun setGlobalHighPassCutoff(hz: Float) {
         _globalHighPassCutoff.value = hz.coerceAtLeast(0.1f)
         persistAppSettings()
+    }
+
+    internal fun remainingMinutes(ctx: Context): Long {
+        val fmt = _recordingFormat.value
+        val rate = if (_isRecording.value) recordingActiveSampleRateHz
+            else if (_isRunning.value) min(sampleRate, _recordingSampleRate.value) else _recordingSampleRate.value
+        val output = when(fmt) {
+            RecordingFormat.WAV -> rate * 2L
+            RecordingFormat.AAC256 -> 32000L
+            RecordingFormat.M4A_AAC -> 16000L
+        }
+        val custom = settingsPrefs.getString(KEY_CUSTOM_RECORDING_PATH, null)
+        val folder = if (_isRecording.value) currentRecordingPath?.let { File(it).parentFile }
+            else if (settingsPrefs.getString(KEY_CUSTOM_RECORDING_TREE_URI, null).isNullOrEmpty())
+                custom?.let(::File)?.takeIf { it.isAbsolute && it.isDirectory && it.canWrite() }
+            else null
+        val internal = ctx.filesDir
+        val target = folder ?: internal
+        val available = (min(target.usableSpace, internal.usableSpace) - 8_000_000L).coerceAtLeast(0)
+        val temporary = if (fmt.usesMuxer) rate * 2L else 0L
+        return available / (output + temporary) / 60
     }
 
     private fun sanitizeRecordingSampleRate(sr: Int): Int {
@@ -2544,13 +2406,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     return null
                 }
 
-                val newUriStr = createdUri.toString()
-                _allRecordings.update { list -> list.map { if (it.fileURL == sourceFile.absolutePath) it.copy(fileURL = newUriStr) else it } }
-                try {
-                    persistRecordingsToPrefs()
-                } catch (_: Throwable) {
-                }
-                return newUriStr
+                return createdUri.toString()
             }
         } catch (_: Throwable) {
         }
@@ -2574,25 +2430,20 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val uri = app.contentResolver.insert(collection, values) ?: return null
-                app.contentResolver.openOutputStream(uri)?.use { out ->
-                    sourceFile.inputStream().use { input -> input.copyTo(out) }
-                } ?: return null
+                var published = false
                 try {
-                    app.contentResolver.update(
-                        uri,
-                        ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
-                        null,
-                        null
-                    )
-                } catch (_: Throwable) {
+                    val bytes = app.contentResolver.openOutputStream(uri)?.use { out ->
+                        sourceFile.inputStream().use { input -> input.copyTo(out) }
+                    }
+                    if (bytes != sourceFile.length()) return null
+                    published = app.contentResolver.update(
+                        uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+                        null, null
+                    ) > 0
+                    if (published) uri.toString() else null
+                } finally {
+                    if (!published) runCatching { app.contentResolver.delete(uri, null, null) }
                 }
-                val newUriStr = uri.toString()
-                _allRecordings.update { list -> list.map { if (it.fileURL == sourceFile.absolutePath) it.copy(fileURL = newUriStr) else it } }
-                try {
-                    persistRecordingsToPrefs()
-                } catch (_: Throwable) {
-                }
-                newUriStr
             } else {
                 val dir = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -2600,13 +2451,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 ).apply { mkdirs() }
                 val outFile = File(dir, displayName)
                 sourceFile.copyTo(outFile, overwrite = false)
-                val newPath = outFile.absolutePath
-                _allRecordings.update { list -> list.map { if (it.fileURL == sourceFile.absolutePath) it.copy(fileURL = newPath) else it } }
-                try {
-                    persistRecordingsToPrefs()
-                } catch (_: Throwable) {
-                }
-                newPath
+                outFile.absolutePath
             }
         } catch (_: Throwable) {
             null
@@ -2616,7 +2461,6 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     private fun publishRecordingForVisibility(sourceFile: File): String? {
         val treeUriStr = settingsPrefs.getString(KEY_CUSTOM_RECORDING_TREE_URI, null)
         if (!treeUriStr.isNullOrBlank()) return copyRecordingToSelectedTree(sourceFile)
-            ?: copyRecordingToPublicDownloads(sourceFile, null)
         if (!pendingRelativeRecordingPath.isNullOrBlank()) return copyRecordingToPublicDownloads(
             sourceFile,
             pendingRelativeRecordingPath
@@ -2644,13 +2488,12 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         if(file.extension=="m4a"){
-            val backup=safetyFile(file)
             val valid=runCatching{aacDuration(file)>=written.toDouble()/takeRate-.12}.getOrDefault(false)
             if(!valid || writeFailed){
                 recoverInterruptedTake(takeInfo.toString())
                 return
             }
-            if(takeInfo.optString("path")==file.absolutePath)backup.delete()
+
         }
         val displayName = nextRecordingDisplayName()
         val durationSec =
@@ -2665,18 +2508,32 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             fileExtension = recordingExtension(file.absolutePath),
         )
         _allRecordings.update { list -> list + clip }
-        // Persist only after StateFlow has committed the new list.
-        persistRecordingsToPrefs()
-        val published=if(!writeFailed)publishRecordingForVisibility(file) else null
-        if(published!=null && file.parentFile==File(getApplication<Application>().filesDir,"recordings")){
-            val size=runCatching{
-                if(published.startsWith("content:"))getApplication<Application>().contentResolver
-                    .openFileDescriptor(Uri.parse(published),"r")?.use{it.statSize}
-                else File(published).length()
-            }.getOrNull()
-            if(size==file.length() && settingsPrefs.edit().commit())file.delete()
-        }
+        // Keep the private file until both the external copy and its catalog entry are durable.
+        if (!persistRecordingsToPrefs(durable = true)) return
+        if (file.extension == "m4a" && takeInfo.optString("path") == file.absolutePath)
+            safetyFile(file).delete()
         settingsPrefs.edit().remove("take.pending").apply()
+        if (writeFailed || lastRecordingUsedAbsoluteCustomPath) return
+        val published = publishRecordingForVisibility(file)
+        val size = runCatching {
+            when {
+                published == null -> null
+                published.startsWith("content:") -> getApplication<Application>().contentResolver
+                    .openFileDescriptor(Uri.parse(published), "r")?.use { it.statSize }
+                else -> File(published).length()
+            }
+        }.getOrNull()
+        if (published == null || size != file.length()) {
+            _engineError.value = "无法确认目标文件，录音已保留在应用内"
+            return
+        }
+        _allRecordings.update { list ->
+            list.map { if (it.id == clip.id) it.copy(fileURL = published) else it }
+        }
+        if (persistRecordingsToPrefs(durable = true) &&
+            file.parentFile == File(getApplication<Application>().filesDir, "recordings")) {
+            file.delete()
+        }
     }
 
     fun startRecording(context: Context, leadSeconds:Int=0) {
@@ -2695,6 +2552,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 return
             }
 
+            if (_playingId.value != null) stopPlayback()
             Log.i("WaveStudio", "Start recording")
             try {
                 val dir = resolveRecordingDir(context)
@@ -2727,30 +2585,25 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    @SuppressLint("SuspiciousIndentation")
-    private fun stopRecordingInternalBlocking() {
-        val pending=synchronized(feedLock){writer?.close(); writer=null; writeJob}
-        kotlinx.coroutines.runBlocking {pending?.join()}
-        runCatching{safetyCopy?.close()}
-        safetyCopy=null
-        synchronized(recordingLifecycleLock) {
-            stopRecordingSessionLocked()
-        }
-    }
-
-    private fun stopRecordingSessionLocked() {
+    private fun finishRecording() {
         // WAV path: finalize header and close.
         val wav = wavOut
         if (wav != null) {
             try {
                 finalizeWavRecording(wav, wavSampleRate, wavDataBytes)
-            } catch (_: Throwable) {
+            } catch (e: Exception) {
+                writeFailed = true
+                Log.e("WaveStudio", "WAV header update failed", e)
             }
             try {
                 wav.close()
             } catch (_: Throwable) {
             }
             wavOut = null
+            if (writeFailed && wavDataBytes > 0L) {
+                recoverInterruptedTake(takeInfo.toString())
+                return
+            }
             wavDataBytes = 0L
             recordingActiveSampleRateHz = sampleRate
 
@@ -2782,25 +2635,22 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         try {
-            // Signal EOS
-            val inIndex = try {
-                codec.dequeueInputBuffer(10_000)
-            } catch (_: Throwable) {
-                -1
+            val deadline = SystemClock.elapsedRealtime() + 2000
+            var queued = false
+            while (!encoderEnded && SystemClock.elapsedRealtime() < deadline) {
+                if (!queued) {
+                    val index = codec.dequeueInputBuffer(10_000)
+                    if (index >= 0) {
+                        codec.queueInputBuffer(index, 0, 0, recordingPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        queued = true
+                    }
+                }
+                drainRecordingEncoderOnce(codec, muxer, 20_000)
             }
-            if (inIndex >= 0) {
-                codec.queueInputBuffer(inIndex, 0, 0, recordingPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-            }
-        } catch (_: Throwable) {
-            // ignore
-        }
-
-        try {
-            // Give asynchronous encoders time to flush the last packets.
-            while (drainRecordingEncoderOnce(codec, muxer,100_000)) {
-                // keep draining
-            }
-        } catch (_: Throwable) {
+            if (!encoderEnded) writeFailed = true
+        } catch (e: Exception) {
+            writeFailed = true
+            Log.e("WaveStudio", "Could not flush AAC", e)
         }
 
         try {
@@ -2846,6 +2696,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     // ===== Filtered recording encoder setup/feed =====
     private fun startFilteredRecording(outFile: File, fmt: RecordingFormat, targetSampleRate: Int) {
+        encoderEnded = false
         // Reset counters/state for a new file
         recordingPtsUs = 0L
         recordingTrackIndex = -1
@@ -2999,7 +2850,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             writeFailed=true
             Log.e("WaveStudio", "Recording write failed", failure)
             _engineError.value = "录音写入失败：${failure.message ?: failure.javaClass.simpleName}"
-            requestRecordingFinalization(markRecordingStopped = true)
+            stopRecording()
         }
     }
 
@@ -3153,7 +3004,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             _engineError.value="首选监听设备未连接，请先选择其他输出"
             return
         }
-        _isMonitoring.value = !_isMonitoring.value
+        if (_isMonitoring.value) stopMonitor() else _isMonitoring.value = true
         Log.i("WaveStudio", if (_isMonitoring.value) "Enable monitoring" else "Disable monitoring")
     }
 
@@ -3292,9 +3143,13 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         preset.eqMax?.let{updateEqGainLimitDb(it)}
         preset.globalHp?.let{setGlobalHighPassEnabled(it)}
         preset.globalHz?.let{setGlobalHighPassCutoff(it)}
-        outputScale.value=(preset.outputScale?:preset.ampScale).coerceIn(.5f,30f)
+        outputScale.value=(preset.outputScale ?: preset.ampScale).coerceIn(.1f, 100f)
         if(preset.unsupported || preset.eqBands.any{it.q !in .2f..6f} || preset.filterGain !in .1f..100f)
-            _engineError.value="预设包含不支持或超范围的参数，仅应用兼容部分"
+            _engineError.value = getApplication<Application>().let { app ->
+                val config = android.content.res.Configuration(app.resources.configuration)
+                config.setLocale(Locale.forLanguageTag(readSavedAppLanguage(app)))
+                app.createConfigurationContext(config).getString(R.string.studio_incompatible)
+            }
         _lowPassEnabled.value = preset.lowPassEnabled
         _lowPassCutoff.value = safeLowPassCutoffHz(preset.lowPassCutoffHz, 600f)
         _lowPassOrder.value = preset.lowPassOrder.coerceIn(1, 8)
@@ -3347,7 +3202,7 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         _windowMs.value = preset.windowMs.coerceIn(2f, 500f)
 
         _lastAmpWriteSource.value = "applyPreset"
-        _ampScale.value = preset.ampScale.coerceIn(0.25f, 30f)
+        _ampScale.value = preset.ampScale.coerceIn(.1f, 100f)
 
         _eqEnabled.value = preset.eqEnabled
 
@@ -3403,16 +3258,17 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
         _lastAmpWriteSource.value = "resetDefault"
         _ampScale.value = 1f
+        outputScale.value = 1f
 
         _eqEnabled.value = false
         resetEq()
     }
 
-    internal val routes =
+    internal val routes: StudioRoutes =
         StudioRoutes(application) { input ->
             _isMonitoring.value = false
-            if (input) stopEngine()
-            _engineError.value = if (input) "拾音器断开，已停止采集并保存录音" else "输出设备变更，已停止监听"
+            if (input) stopEngine() else viewModelScope.launch(Dispatchers.Main) { stopMonitor() }
+            _engineError.value = if (input) "拾音器断开，已停止采集" else "输出设备变更或路由未生效，已停止监听"
         }
     internal val frame = MutableStateFlow(ScopeFrame())
     internal val options = MutableStateFlow(ScopeConfig())
@@ -3421,12 +3277,25 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     internal var activeSlot = "A"
     internal val profiles = ProfileHistory()
     @Volatile private var streamNow: StudioScope? = null
-    @Volatile private var frozen: Samples? = null
+    private data class FrozenScope(val data: Samples, val original: ScopeFrame)
+    @Volatile private var frozen: FrozenScope? = null
     private val ready =
         kotlinx.coroutines.channels.Channel<StudioScope>(
             kotlinx.coroutines.channels.Channel.CONFLATED
         )
     private val feedLock = Any()
+    private val recentProfiles = ArrayDeque<Pair<Long, FilterPreset>>()
+
+    // Keep one baseline immediately before the rolling history, plus changes within it.
+    private fun rememberProfile(profile: FilterPreset) = synchronized(feedLock) {
+        val h = streamNow?.history ?: return@synchronized
+        val sample = h.position()
+        if (recentProfiles.lastOrNull()?.first == sample) recentProfiles.removeLast()
+        recentProfiles.addLast(sample to profile)
+        val start = sample - h.rate.toLong() * h.seconds
+        while (recentProfiles.size > 1 && recentProfiles[1].first <= start)
+            recentProfiles.removeFirst()
+    }
     private val encoderLock = Any()
     private var writer: kotlinx.coroutines.channels.Channel<FloatArray>? = null
     private var writeJob: Job? = null
@@ -3448,6 +3317,26 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
     internal val markerCount = MutableStateFlow(0)
     internal val currentRate
         get() = sampleRate
+
+    internal fun disableAutoScale(input: Boolean) {
+        val c = options.value
+        if (input && c.autoIn) configure(c.copy(autoIn = false))
+        if (!input && c.autoOut) configure(c.copy(autoOut = false))
+    }
+
+    private var previewOrigin: FilterPreset? = null
+
+    internal fun startPreview(p: FilterPreset) {
+        if (previewOrigin != null) return
+        previewOrigin = exportPreset()
+        applyPreset(p)
+    }
+
+    internal fun endPreview() {
+        val original = previewOrigin ?: return
+        applyPreset(original)
+        previewOrigin = null
+    }
 
     internal fun configure(c: ScopeConfig) {
         options.value = c
@@ -3476,35 +3365,66 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun newStream() =
         StudioScope(History(sampleRate, options.value.seconds)).also {
-            streamNow = it
+            synchronized(feedLock) {
+                streamNow = it
+                recentProfiles.clear()
+                recentProfiles.addLast(0L to exportPreset())
+            }
             frozen = null
             frame.value = ScopeFrame()
         }
 
     internal fun clearPeaks() {
         streamNow?.history?.clear()
+        synchronized(triggerPipelineStateLock) {
+            fun cleared(f: ScopeFrame) = f.copy(
+                inputLevel = f.inputLevel.copy(hold = 0f, clips = 0),
+                outputLevel = f.outputLevel.copy(hold = 0f, clips = 0),
+            )
+            frozen = frozen?.let { it.copy(original = cleared(it.original)) }
+            frame.value = cleared(frame.value)
+        }
+    }
+
+    private fun clearScope() = synchronized(triggerPipelineStateLock) {
+        streamNow = null
+        frozen = null
+        publishScope(ScopeFrame())
+    }
+
+    private fun publishScope(f: ScopeFrame) {
+        frame.value = f
+        _rawWaveform.value = f.raw
+        _filteredWaveform.value = f.output
+        _triggeredWindow.value = if (_triggerEnabled) f.output else floatArrayOf()
+        _triggerResult.value = if (_triggerEnabled) f.result else null
+        _immersiveFilteredWaveform.value = f.immersive
+        _publishedWaveformSpanMs.value = f.span
     }
 
     internal fun freeze() {
-        if (frozen != null) {
-            frozen = null
-            frame.value = frame.value.copy(offset = null)
-            return
+        synchronized(triggerPipelineStateLock) {
+            val paused = frozen
+            if (paused != null) {
+                frozen = null
+                publishScope(paused.original)
+                streamNow?.let { ready.trySend(it) }
+                return
+            }
+            val original = frame.value
+            if (original.raw.isEmpty()) return
+            val s = streamNow?.history?.snapshot() ?: return
+            if (s.raw.isEmpty()) return
+            frozen = FrozenScope(s, original)
+            publishScope(StudioScope.review(s, original.span, 0f, original))
         }
-        val h = streamNow?.history ?: return
-        val s = h.snapshot()
-        if (s.raw.isEmpty()) return
-        frozen = s
-        frame.value =
-            frame.value.copy(
-                offset = 0f,
-                available = max(0f, s.raw.size.toFloat() / s.rate - frame.value.span / 1000),
-            )
     }
 
     internal fun review(back: Float, ms: Float = frame.value.span) {
-        val s = frozen ?: return
-        frame.value = StudioScope.review(s, ms, back, frame.value)
+        synchronized(triggerPipelineStateLock) {
+            val s = frozen ?: return
+            publishScope(StudioScope.review(s.data, ms, back, s.original))
+        }
     }
 
     private fun feedStudio(stream: StudioScope, x: FloatArray, y: FloatArray, n: Int) {
@@ -3564,31 +3484,35 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                                 _publishRateOption.value.hz,
                             )
                         }
+                        .onFailure { Log.e("WaveStudio", "Scope analysis failed", it) }
                         .getOrNull() ?: continue
-                if (stream !== streamNow || frozen != null) continue
-                frame.value = f
-                _rawWaveform.value = f.raw
-                _filteredWaveform.value = f.output
-                _triggeredWindow.value = if (_triggerEnabled) f.output else floatArrayOf()
-                _triggerResult.value = if (_triggerEnabled) f.result else null
-                _immersiveFilteredWaveform.value = f.immersive
-                _publishedWaveformSpanMs.value = f.span
-                markWaveformPublished()
+                synchronized(triggerPipelineStateLock) {
+                    if (stream === streamNow && frozen == null) {
+                        publishScope(f)
+                        markWaveformPublished()
+                    }
+                }
             }
         }
         viewModelScope.launch {
             var last = exportPreset()
             var saved = last
+            var observed = last
             var since = 0L
             while (isActive) {
                 delay(80)
                 val p = exportPreset()
+                if (p != observed) {
+                    observed = p
+                    rememberProfile(p)
+                    if (_isRecording.value) event(p)
+                }
+                if (previewOrigin != null) continue
                 val now = SystemClock.elapsedRealtime()
                 if (last != p) {
                     profiles.observe(p, now)
                     last = p
                     since = now
-                    if (_isRecording.value) event(p)
                 }
                 if (now - since > 400 && saved != p) {
                     settingsPrefs.edit().putString("last.profile", p.toJsonString(false)).apply()
@@ -3604,13 +3528,13 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
         profiles.move(now, redo)?.let { applyPreset(it) }
     }
 
-    private fun event(p: FilterPreset) {
+    private fun event(p: FilterPreset, positionMs: Long = accepted * 1000 / takeRate, save: Boolean = true) {
         events.put(
             JSONObject()
-                .put("ms", accepted * 1000 / takeRate)
+                .put("ms", positionMs)
                 .put("preset", JSONObject(p.toJsonString(false)))
         )
-        checkpoint()
+        if (save) checkpoint()
     }
 
     private fun checkpoint() {
@@ -3655,7 +3579,8 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 .put("date", System.currentTimeMillis())
                 .put("markers", markers)
                 .put("events", events)
-        synchronized(feedLock) {
+        val current = exportPreset()
+        val preRollProfiles = synchronized(feedLock) {
             val length = lead.coerceIn(0, options.value.seconds) * takeRate
             val prior = if (length > 0) streamNow?.history?.snapshot(length)?.out else null
             accepted = prior?.size?.toLong() ?: 0L
@@ -3663,10 +3588,21 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
             takeInfo.put("leadMs", accepted * 1000 / takeRate)
             writer = q
             _isRecording.value = true
+            val start = (streamNow?.history?.position() ?: 0L) - accepted
+            val initial = recentProfiles.lastOrNull { it.first <= start }?.second ?: current
+            buildList {
+                add(0L to if (accepted > 0) initial else current)
+                if (accepted > 0) {
+                    for ((sample, profile) in recentProfiles) if (sample > start)
+                        add((sample - start) * 1000 / takeRate to profile)
+                    if (last().second != current) add(accepted * 1000 / takeRate to current)
+                }
+            }
         }
-        event(exportPreset())
+        for ((ms, profile) in preRollProfiles) event(profile, ms, save = false)
+        checkpoint()
         writeJob =
-            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            recordingScope.launch {
                 var nextCheck = 0L
                 var warned = false
                 try {
@@ -3729,7 +3665,10 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                 val backup = safetyFile(original)
                 val f =
                     if (original.extension == "m4a" && backup.length() > 44) backup else original
-                if (_allRecordings.value.any { it.details == json }) return@runCatching
+                if (_allRecordings.value.any {
+                        it.details == json || it.fileURL == original.absolutePath ||
+                            runCatching { JSONObject(it.details).optString("path") == original.absolutePath }.getOrDefault(false)
+                    }) return@runCatching
                 require(f.isFile && f.name.matches(Regex("rec_[0-9]+[.](wav|m4a)")))
                 if (
                     _allRecordings.value.none { it.fileURL == f.absolutePath || it.details == json }
@@ -3754,10 +3693,10 @@ class AudioEngineViewModel(application: Application) : AndroidViewModel(applicat
                                 duration = duration,
                                 fileURL = f.absolutePath,
                                 customName = "恢复 · " + nextRecordingDisplayName(),
-                                details = json,
+                                details = info.toString(),
                             )
                     }
-                    persistRecordingsToPrefs()
+                    if (!persistRecordingsToPrefs(durable = true)) return
                     _engineError.value = "已恢复中断录音，请检查末尾"
                 }
             }

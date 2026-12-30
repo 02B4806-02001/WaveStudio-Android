@@ -64,6 +64,7 @@ internal class History(val rate: Int, val seconds: Int) {
     private val out = FloatArray(capacity)
     private var pos = 0
     private var end = 0L
+    @Synchronized fun position(): Long = end
     private val a = MeterAccumulator(true)
     private val b = MeterAccumulator(false)
 
@@ -115,6 +116,7 @@ internal data class ScopeFrame(
     val available: Float = 0f,
     val result: SimpleTriggerEngine.Result? = null,
     val immersive: FloatArray = output,
+    val endSample: Long = 0L,
 )
 
 internal class PeriodGuard {
@@ -291,6 +293,7 @@ internal class StudioScope(val history: History) {
                 scale(previous.scaleOut, b),
                 result = result,
                 immersive = resampleLinearFloatArray(data.out, start, start+n,512),
+                endSample = data.end - size + start + n,
             )
         return previous
     }
@@ -301,10 +304,21 @@ internal class StudioScope(val history: History) {
 
         fun review(data: Samples, ms: Float, offset: Float, frame: ScopeFrame): ScopeFrame {
             val n = min(data.raw.size, max(64, (data.rate * ms / 1000).roundToInt()))
-            val available = data.raw.size - n
+            val end = if (frame.endSample <= 0) data.raw.size else
+                (data.raw.size - (data.end - frame.endSample)).coerceIn(0, data.raw.size.toLong()).toInt()
+            val available = (end - n).coerceAtLeast(0)
             val back = (offset * data.rate).roundToInt().coerceIn(0, available)
             val start = available - back
+            if (back == 0 && ms == frame.span && frame.raw.isNotEmpty())
+                return frame.copy(offset = 0f, available = available.toFloat() / data.rate)
+            fun level(samples: FloatArray, input: Boolean) = MeterAccumulator(input).apply {
+                add(samples.copyOfRange(start, start + n), n)
+            }.read()
             return frame.copy(
+                inputLevel = level(data.raw, true),
+                outputLevel = level(data.out, false),
+                immersive = resampleLinearFloatArray(data.out, start, start+n,512),
+                result = null,
                 raw = slice(data.raw, start, n),
                 output = slice(data.out, start, n),
                 offset = back.toFloat() / data.rate,

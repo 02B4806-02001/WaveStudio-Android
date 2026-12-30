@@ -14,7 +14,17 @@ internal class StudioRoutes(context: Context, val lost: (Boolean) -> Unit) {
     val ask = MutableStateFlow(false)
     private val main = Handler(Looper.getMainLooper())
     private var lockedId: Int? = null
-    private var headphoneId: Int? = null
+    private var expectedOutput: Int? = null
+    @Volatile private var confirmed: AudioTrack? = null
+
+    fun watchDevices(refresh: () -> Unit): () -> Unit {
+        val callback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = refresh()
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = refresh()
+        }
+        manager.registerAudioDeviceCallback(callback, main)
+        return { manager.unregisterAudioDeviceCallback(callback) }
+    }
     private var source: AudioRecord? = null
     @Volatile private var sink: AudioTrack? = null
 
@@ -80,43 +90,57 @@ internal class StudioRoutes(context: Context, val lost: (Boolean) -> Unit) {
         if (d != null && external(d)) lockedId = d.id
     }
 
+    @Synchronized
     fun attach(t: AudioTrack) {
-        sink = t
-        headphoneId = null
         val preferred = selected(false)
-        preferred?.let { t.preferredDevice = it }
+        check(preferred != null || preferred(false).isEmpty()) { "首选监听设备已断开" }
+        check(t.setVolume(0f) == AudioTrack.SUCCESS)
+        if (preferred != null) check(t.setPreferredDevice(preferred)) { "无法选择监听设备" }
+        expectedOutput = preferred?.id
+        confirmed = null
+        sink = t
+        output.value = "路由待确认"
         t.addOnRoutingChangedListener(
-            AudioRouting.OnRoutingChangedListener { checkOutput(t) },
-            main,
+            AudioRouting.OnRoutingChangedListener { checkOutput(t, false) }, main
         )
-        main.postDelayed(
-            {
-                if (
-                    sink === t &&
-                        t.playState == AudioTrack.PLAYSTATE_PLAYING &&
-                        preferred != null &&
-                        t.routedDevice?.id != preferred.id
-                )
-                    lost(false)
-                else checkOutput(t)
-            },
-            150,
-        )
+        t.play()
+        main.post { checkOutput(t, false) }
+        main.postDelayed({ checkOutput(t, true) }, 1000)
     }
 
-    private fun checkOutput(t: AudioTrack) {
-        if (sink !== t || t.playState != AudioTrack.PLAYSTATE_PLAYING) return
+    fun canPlay(t: AudioTrack) = confirmed === t
+
+    @Synchronized
+    private fun checkOutput(t: AudioTrack, timeout: Boolean) {
+        if (sink !== t) return
         val d = t.routedDevice
-        output.value = d?.let(::key) ?: "路由待确认"
-        if (headphoneId != null && d?.id != headphoneId) {
-            headphoneId = null
+        if (d != null && (expectedOutput == null || d.id == expectedOutput) &&
+            t.playState == AudioTrack.PLAYSTATE_PLAYING && t.setVolume(1f) == AudioTrack.SUCCESS) {
+            expectedOutput = d.id
+            output.value = key(d)
+            confirmed = t
+        } else if (timeout || confirmed === t) {
+            confirmed = null
+            t.setVolume(0f)
+            runCatching { t.pause(); t.flush() }
+            sink = null
             lost(false)
-        } else if (d != null && d.type != AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) headphoneId = d.id
+        }
+    }
+
+    @Synchronized
+    fun detach(t: AudioTrack) {
+        if (sink === t) {
+            confirmed = null
+            sink = null
+            output.value = "未监听"
+        }
     }
 
     fun stopped() {
         source = null
         sink = null
+        confirmed = null
         input.value = "未采集"
         output.value = "未监听"
     }

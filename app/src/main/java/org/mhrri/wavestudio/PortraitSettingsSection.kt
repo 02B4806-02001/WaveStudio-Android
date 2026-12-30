@@ -743,6 +743,7 @@ internal fun PortraitSettingsSection(
 
     val importedPlaybackPositionMs by audioViewModel.importedPlaybackPositionMs.collectAsStateWithLifecycle()
     val importedPlaybackDurationMs by audioViewModel.importedPlaybackDurationMs.collectAsStateWithLifecycle()
+    val saving by audioViewModel.saving.collectAsStateWithLifecycle()
     val importedSignalPaused by audioViewModel.importedSignalPaused.collectAsStateWithLifecycle()
 
     var showImportedAudioControllerDialog by rememberSaveable { mutableStateOf(false) }
@@ -790,23 +791,14 @@ internal fun PortraitSettingsSection(
                 Text(mainActionText, fontSize = 15.sp)
             }
 
-        if (state.engineError != null) {
-            Text(
-                text = stringResource(R.string.error_prefix_with_message, state.engineError ?: ""),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color(0xFFC62828),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
             Button(
                 onClick = actions.onRecordAction,
-                enabled = state.isRunning || state.useImportedSignal,
+                enabled = !saving && (state.isRunning || state.useImportedSignal),
                 shape = RoundedCornerShape(11.dp),
                 contentPadding = PaddingValues(vertical = 9.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (state.isRecording) stringResource(R.string.action_stop) else stringResource(R.string.action_record), fontSize = 15.sp)
+                Text(if (saving) "…" else if (state.isRecording) stringResource(R.string.action_stop) else stringResource(R.string.action_record), fontSize = 15.sp)
             }
 
             Button(
@@ -843,6 +835,15 @@ internal fun PortraitSettingsSection(
                 enabled = state.recordings.isNotEmpty(),
                 modifier = Modifier.align(Alignment.CenterVertically),
             ) { Icon(painter = painterResource(id = R.drawable.ic_list), contentDescription = stringResource(R.string.list_title)) }
+        }
+
+        if (state.engineError != null) {
+            Text(
+                text = stringResource(R.string.error_prefix_with_message, state.engineError ?: ""),
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFC62828),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         if (state.useImportedSignal) {

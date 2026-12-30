@@ -14,7 +14,7 @@ internal class RecordingCatalogStorage(
     private val context: Context,
     private val preferences: SharedPreferences,
 ) {
-    fun save(recordings: List<RecordedClip>) {
+    fun save(recordings: List<RecordedClip>, durable: Boolean = false): Boolean {
         try {
             val array = JSONArray()
             for (clip in recordings) {
@@ -29,8 +29,13 @@ internal class RecordingCatalogStorage(
                 if (clip.deletedAt != null) item.put("deletedAt", clip.deletedAt)
                 array.put(item)
             }
-            preferences.edit().putString(PERSISTED_RECORDINGS_KEY, array.toString()).apply()
-        } catch (_: Throwable) {
+            val edit = preferences.edit().putString(PERSISTED_RECORDINGS_KEY, array.toString())
+            if (durable) return edit.commit()
+            edit.apply()
+            return true
+        } catch (e: Exception) {
+            android.util.Log.e("WaveStudio", "Could not store recording catalog", e)
+            return false
         }
     }
 

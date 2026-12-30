@@ -575,26 +575,6 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
     val ampMin = 0.5f
     val ampMax = 30f
 
-    // ===== 波形幅度缩放步进（x 倍数）=====
-    // 需求：按住拖动时也保持步进显示/更新。
-    // 分段步进（仅用于标题显示吸附，不影响实际手感/缩放）
-    fun ampStepFor(v: Float): Float {
-        val x = v.coerceAtLeast(0f)
-        return when {
-            x < 1f -> 0.05f
-            x < 2f -> 0.1f
-            x < 5f -> 0.2f
-            x < 10f -> 0.5f
-            else -> 1f
-        }
-    }
-    fun snapAmp(v: Float): Float {
-        val clamped = v.coerceIn(ampMin, ampMax)
-        val step = ampStepFor(clamped)
-        val snapped = (round(clamped / step) * step)
-        return snapped.coerceIn(ampMin, ampMax)
-    }
-
     // 竖屏：两条波形各自的“显示缩放”，互不影响
     var rawDisplayScale by remember { mutableStateOf(ampScale) }
     var filteredDisplayScale by remember { mutableStateOf(ampScale) }
@@ -638,11 +618,8 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
     val inScale=if(options.autoIn && !useTestSignal)frame.scaleIn else rawDisplayScale
     val outScale=if(options.autoOut && !useTestSignal)frame.scaleOut else filteredDisplayScale
 
-    // 竖屏标题用：仅显示内容做轻微低通，交互/波形绘制保持连续
-    val rawScaleDisplay = rememberDisplayLowPass(inScale, resetKey = "rawScale", alpha = 0.22f, snapThreshold = 0.01f)
-    val filteredScaleDisplay = rememberDisplayLowPass(outScale, resetKey = "filteredScale", alpha = 0.22f, snapThreshold = 0.01f)
-    val rawScaleText = String.format(Locale.US, "%.2f", snapAmp(rawScaleDisplay))
-    val filteredScaleText = String.format(Locale.US, "%.2f", snapAmp(filteredScaleDisplay))
+    val rawScaleText = String.format(Locale.US, "%.2f", inScale)
+    val filteredScaleText = String.format(Locale.US, "%.2f", outScale)
 
     // ===== 手势用：滤波后增益 dB <-> linear =====
     fun gainToDb(gain: Float): Float {
@@ -772,8 +749,8 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
     LaunchedEffect(windowMs) { if (!gestureOverlayVisible) gestureWindow = windowMs }
     val shownWindow = if(options.timebase && frame.span>0) frame.span else windowMs
     val currentWindowMs by rememberUpdatedState(shownWindow)
-    val currentRawDisplayScale by rememberUpdatedState(rawDisplayScale)
-    val currentFilteredDisplayScale by rememberUpdatedState(filteredDisplayScale)
+    val currentRawDisplayScale by rememberUpdatedState(inScale)
+    val currentFilteredDisplayScale by rememberUpdatedState(outScale)
 
     // ===== 竖屏波形手势：两条波形分别控制纵向，横向共同控制时间窗 =====
     // （悬浮文本已移除，保留手势 lock 状态）
@@ -1325,9 +1302,9 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                                         // dy01>0 表示向上滑 => 放大；dy01<0 => 缩小
                                         val k = 0.6f // tweak: lower => less sensitive
                                         val factor = exp(dy01 * k)
-                                        rawDisplayScale = (currentRawDisplayScale * factor).coerceIn(ampMin, ampMax)
+                                        rawDisplayScale = (currentRawDisplayScale * factor).coerceIn(.1f, 100f)
                                         audioViewModel.updateAmpSlider(rawDisplayScale)
-                                        if(options.autoIn)audioViewModel.configure(options.copy(autoIn=false))
+                                        audioViewModel.disableAutoScale(input=true)
                                     }
                                     2 -> {
                                         val dx01 = (dx * invW).coerceIn(-1f, 1f)
@@ -1427,9 +1404,9 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                                         val dy01 = (-(dy) * invH).coerceIn(-1f, 1f)
                                         val k = 0.6f // tweak: lower => less sensitive
                                         val factor = exp(dy01 * k)
-                                        filteredDisplayScale = (currentFilteredDisplayScale * factor).coerceIn(ampMin, ampMax)
+                                        filteredDisplayScale = (currentFilteredDisplayScale * factor).coerceIn(.1f, 100f)
                                         audioViewModel.outputScale.value=filteredDisplayScale
-                                        if(options.autoOut)audioViewModel.configure(options.copy(autoOut=false))
+                                        audioViewModel.disableAutoScale(input=false)
                                     }
                                     2 -> {
                                         val dx01 = (dx * invW).coerceIn(-1f, 1f)

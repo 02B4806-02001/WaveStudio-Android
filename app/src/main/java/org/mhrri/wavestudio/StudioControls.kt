@@ -7,7 +7,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -69,7 +71,10 @@ private fun db(x: Float) = if (x <= 0) "−∞" else "%.1f".format(20 * log10(x)
 internal fun LevelStrip(m: Meter, clear: () -> Unit) {
     val alert = MaterialTheme.colorScheme.error
     val normal = MaterialTheme.colorScheme.primary
-    Column(Modifier.width(90.dp).clickable(onClick = clear)) {
+    Column(
+        Modifier.width(90.dp).clickable(onClick = clear),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Text(
             db(m.peak) + " dBFS" + if (m.clips > 0) " !" else "",
             style = MaterialTheme.typography.labelSmall,
@@ -78,13 +83,13 @@ internal fun LevelStrip(m: Meter, clear: () -> Unit) {
         Canvas(Modifier.fillMaxWidth().height(5.dp)) {
             fun x(v: Float) = size.width * (1 + 20 * log10(max(v, .0001f)) / 60).coerceIn(0f, 1f)
             drawRect(normal.copy(alpha = .12f))
-            drawLine(normal.copy(alpha = .4f), Offset.Zero, Offset(x(m.peak), 0f), size.height * 2)
-            drawLine(normal, Offset.Zero, Offset(x(m.rms), 0f), size.height * 2)
-            drawLine(
+            drawRect(normal.copy(alpha = .4f), size = Size(x(m.peak), size.height))
+            drawRect(normal, size = Size(x(m.rms), size.height))
+            val marker = 1.5.dp.toPx().coerceAtMost(size.width)
+            drawRect(
                 if (m.hold >= 1) alert else normal,
-                Offset(x(m.hold), 0f),
-                Offset(x(m.hold), size.height),
-                4f,
+                topLeft = Offset((x(m.hold) - marker / 2).coerceIn(0f, size.width - marker), 0f),
+                size = Size(marker, size.height),
             )
         }
     }
@@ -103,16 +108,17 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
     var page by remember { mutableIntStateOf(-1) }
     var scrub by remember { mutableStateOf(false) }
     val paused = f.offset != null
+    LaunchedEffect(paused) { if (!paused) scrub = false }
     Strip {
-        Key("工具", page >= 0) { page = 0 }
-        if (rec) Key("打点 $count", true) { vm.mark() }
-        Key(if (paused) "继续" else "暂停", paused, running && !test && c.seconds > 0) {
+        Key(stringResource(R.string.studio_tools), page >= 0) { page = 0 }
+        if (rec) Key(stringResource(R.string.studio_mark, count), true) { vm.mark() }
+        Key(if (paused) stringResource(R.string.studio_resume) else stringResource(R.string.studio_pause), paused, running && !test && c.seconds > 0) {
             vm.freeze()
             scrub = !paused
         }
-        if (paused) Key("回看") { scrub = true }
+        if (paused) Key(stringResource(R.string.studio_review)) { scrub = true }
         Key("TRG", trigger) { toggle() }
-        Key(if (c.timebase) "%.1f 周期".format(c.cycles) else "自动时基", c.timebase) {
+        Key(if (c.timebase) stringResource(R.string.studio_cycles, c.cycles) else stringResource(R.string.studio_timebase), c.timebase) {
             vm.configure(c.copy(timebase = !c.timebase))
         }
         if (c.frequency)
@@ -120,13 +126,13 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
                 f.hz?.let { "%.2f Hz · %.2f ms".format(it, 1000 / it) } ?: "— Hz",
                 style = MaterialTheme.typography.labelMedium,
             )
-        Key("区间") { page = 2 }
-        Key("设备") { page = 1 }
+        Key(stringResource(R.string.studio_segment)) { page = 2 }
+        Key(stringResource(R.string.studio_devices)) { page = 1 }
     }
     if (scrub && paused)
         androidx.compose.ui.window.Popup(
             alignment = Alignment.TopCenter,
-            offset = androidx.compose.ui.unit.IntOffset(0, -220),
+            offset = androidx.compose.ui.unit.IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current){ (-110).dp.roundToPx() }),
             onDismissRequest = { scrub = false },
         ) {
             Surface(
@@ -148,14 +154,14 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
     if (ask)
         AlertDialog(
             onDismissRequest = { vm.routes.ask.value = false },
-            title = { Text("未连接首选拾音器") },
-            text = { Text("可以连接拾音器后重试，或仅本次使用本机麦克风。") },
+            title = { Text(stringResource(R.string.studio_missing)) },
+            text = { Text(stringResource(R.string.studio_retry)) },
             confirmButton = {
                 TextButton({
                     vm.routes.ask.value = false
                     vm.startEngine(context, true)
                 }) {
-                    Text("使用本机")
+                    Text(stringResource(R.string.studio_local))
                 }
             },
             dismissButton = {
@@ -163,7 +169,7 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
                     vm.routes.ask.value = false
                     page = 1
                 }) {
-                    Text("选择设备")
+                    Text(stringResource(R.string.studio_choose))
                 }
             },
         )
@@ -175,7 +181,7 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Strip {
-                        listOf("波形", "设备", "录音", "预设", "频响").forEachIndexed { i, s ->
+                        listOf(stringResource(R.string.studio_scope), stringResource(R.string.studio_devices), stringResource(R.string.studio_takes), stringResource(R.string.studio_profiles), stringResource(R.string.studio_response)).forEachIndexed { i, s ->
                             Key(s, page == i) { page = i }
                         }
                     }
@@ -187,7 +193,7 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
                             when (page) {
                                 0 -> {
                                     val fps by vm.publishRateOption.collectAsState()
-                                    Text("刷新率 · ${fps.hz} Hz")
+                                    Text(stringResource(R.string.studio_fps, fps.hz))
                                     Strip {
                                         AudioEngineViewModel.PublishRateOption.entries.forEach { r
                                             ->
@@ -196,47 +202,47 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
                                             }
                                         }
                                     }
-                                    Option("同步触发 · OUTPUT", trigger) { toggle() }
-                                    Option("显示频率和周期", c.frequency) {
+                                    Option(stringResource(R.string.studio_trigger), trigger) { toggle() }
+                                    Option(stringResource(R.string.studio_frequency), c.frequency) {
                                         vm.configure(c.copy(frequency = it))
                                     }
-                                    Option("自动时基 · %.2f ms".format(f.span), c.timebase) {
+                                    Option(stringResource(R.string.studio_span, f.span), c.timebase) {
                                         vm.configure(c.copy(timebase = it))
                                     }
                                     if (c.timebase)
-                                        Adjust("目标 %.1f 周期".format(c.cycles), c.cycles, .5f..3f) {
+                                        Adjust(stringResource(R.string.studio_target, c.cycles), c.cycles, .5f..3f) {
                                             vm.configure(c.copy(cycles = round(it * 10) / 10))
                                         }
-                                    Option("电平表", c.meters) { vm.configure(c.copy(meters = it)) }
+                                    Option(stringResource(R.string.studio_meters), c.meters) { vm.configure(c.copy(meters = it)) }
                                     if (c.meters) {
                                         listOf("IN" to f.inputLevel, "OUT" to f.outputLevel)
                                             .forEach { (name, m) ->
                                                 Text(
-                                                    "$name  RMS ${db(m.rms)} · 保持 ${db(m.hold)} dBFS · ${m.clips} 样本触顶",
+                                                    stringResource(R.string.studio_readout, name, db(m.rms), db(m.hold), m.clips),
                                                     style = MaterialTheme.typography.bodySmall,
                                                 )
                                             }
-                                        Key("清除峰值及计数") { vm.clearPeaks() }
+                                        Key(stringResource(R.string.studio_clear)) { vm.clearPeaks() }
                                     }
-                                    Option("输入自动缩放", c.autoIn) { vm.configure(c.copy(autoIn = it)) }
-                                    Option("输出自动缩放", c.autoOut) {
+                                    Option(stringResource(R.string.studio_auto_in), c.autoIn) { vm.configure(c.copy(autoIn = it)) }
+                                    Option(stringResource(R.string.studio_auto_out), c.autoOut) {
                                         vm.configure(c.copy(autoOut = it))
                                     }
                                     if (c.autoIn || c.autoOut) {
                                         Adjust(
-                                            "目标高度 ${(100*c.height).roundToInt()}%",
+                                            stringResource(R.string.studio_height, (100*c.height).roundToInt()),
                                             c.height,
                                             0.3f..0.98f,
                                         ) {
                                             vm.configure(c.copy(height = it))
                                         }
-                                        Adjust("响应 %.2f s".format(c.speed), c.speed, .05f..2f) {
+                                        Adjust(stringResource(R.string.studio_speed, c.speed), c.speed, .05f..2f) {
                                             vm.configure(c.copy(speed = it))
                                         }
-                                        Adjust("底噪 ${c.floor.toInt()} dBFS", c.floor, -96f..-20f) {
+                                        Adjust(stringResource(R.string.studio_floor, c.floor.toInt()), c.floor, -96f..-20f) {
                                             vm.configure(c.copy(floor = it))
                                         }
-                                        Adjust("最大 ${c.ceiling.toInt()}×", c.ceiling, 1f..100f) {
+                                        Adjust(stringResource(R.string.studio_ceiling, c.ceiling.toInt()), c.ceiling, 1f..100f) {
                                             vm.configure(c.copy(ceiling = it))
                                         }
                                     }
@@ -249,7 +255,7 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
                             }
                         }
                     }
-                    TextButton({ page = -1 }, Modifier.align(Alignment.End)) { Text("完成") }
+                    TextButton({ page = -1 }, Modifier.align(Alignment.End)) { Text(stringResource(R.string.studio_done)) }
                 }
             }
         }
@@ -259,29 +265,54 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
 private fun Devices(vm: AudioEngineViewModel) {
     val r = vm.routes
     val input by r.input.collectAsState()
+    val imported by vm.useImportedSignal.collectAsState()
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(r) {
+        val subscription = r.watchDevices { revision++ }
+        onDispose { subscription() }
+    }
     val output by r.output.collectAsState()
+    val context = LocalContext.current
+    fun label(value: String): String {
+        // Translate the label only. Saved device identifiers must survive language changes.
+        val prefix = value.substringBefore(" · ")
+        val id = when (prefix) {
+            "未采集" -> R.string.studio_idle
+            "未监听" -> R.string.studio_off_monitor
+            "路由待确认" -> R.string.studio_pending
+            "本机麦克风" -> R.string.studio_mic
+            "扬声器" -> R.string.studio_speaker
+            "蓝牙立体声" -> R.string.studio_stereo
+            "蓝牙通话" -> R.string.studio_call
+            "有线耳机" -> R.string.studio_wired
+            else -> return value
+        }
+        return context.getString(id) + value.removePrefix(prefix)
+    }
     val monitoring by vm.isMonitoring.collectAsState()
-    Text("实际输入 · $input")
-    Text("实际输出 · " + if (monitoring) output else "未监听")
-    Text("首选设备在下次开启采集或监听时生效", style = MaterialTheme.typography.bodySmall)
+    Text(if(imported) stringResource(R.string.studio_imported) else stringResource(R.string.studio_input, label(input)))
+    Text(stringResource(R.string.studio_output) + " " + if (monitoring) label(output) else stringResource(R.string.studio_off_monitor))
+    Text(stringResource(R.string.studio_next), style = MaterialTheme.typography.bodySmall)
     for (mic in listOf(true, false)) {
         var selected by remember(mic) { mutableStateOf(r.preferred(mic)) }
-        Text(if (mic) "输入设备" else "输出设备", style = MaterialTheme.typography.titleMedium)
-        (listOf("") + r.devices(mic).map(r::key)).distinct().forEach { name ->
-            Key((if (name == selected) "✓ " else "") + name.ifEmpty { "自动" }, name == selected) {
+        Text(if (mic) stringResource(R.string.studio_in) else stringResource(R.string.studio_out), style = MaterialTheme.typography.titleMedium)
+        val devices = remember(mic,revision) { r.devices(mic).map(r::key).distinct() }
+        if(selected.isNotEmpty() && selected !in devices) Text(stringResource(R.string.studio_disconnected, label(selected)))
+        (listOf("") + devices).forEach { name ->
+            Key((if (name == selected) "✓ " else "") + label(name).ifEmpty { stringResource(R.string.studio_auto) }, name == selected) {
                 selected = name
                 r.prefs.edit().putString(if (mic) "in" else "out", name).apply()
             }
         }
     }
     var lock by remember { mutableStateOf(r.prefs.getBoolean("lock", true)) }
-    Option("锁定外置输入，断开时停止采集", lock) {
+    Option(stringResource(R.string.studio_lock), lock) {
         lock = it
         r.prefs.edit().putBoolean("lock", it).apply()
     }
-    Text("缺少拾音器时")
+    Text(stringResource(R.string.studio_policy))
     var missing by remember { mutableIntStateOf(r.prefs.getInt("missing", 2)) }
-    listOf("禁止采集", "使用本机并提醒", "询问我", "使用本机（不弹窗）").forEachIndexed { i, s ->
+    listOf(stringResource(R.string.studio_block), stringResource(R.string.studio_local_warn), stringResource(R.string.studio_ask), stringResource(R.string.studio_local_silent)).forEachIndexed { i, s ->
         Key((if (i == missing) "✓ " else "") + s, i == missing) {
             missing = i
             r.prefs.edit().putInt("missing", i).apply()
@@ -299,7 +330,16 @@ private fun Takes(vm: AudioEngineViewModel, close: () -> Unit) {
     val rate by vm.recordingSampleRate.collectAsState()
     val n by vm.markerCount.collectAsState()
     val ms by vm.recordingDurationMs.collectAsState()
-    val free = remember { (ctx.getExternalFilesDir(null) ?: ctx.filesDir).usableSpace }
+    val test by vm.useTestSignal.collectAsState()
+    val saving by vm.saving.collectAsState()
+    val free by produceState<Long?>(null, fmt, rate, running) {
+        while (true) {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                vm.remainingMinutes(ctx)
+            }
+            kotlinx.coroutines.delay(3000)
+        }
+    }
     val bps =
         when (fmt) {
             AudioEngineViewModel.RecordingFormat.WAV ->
@@ -313,44 +353,40 @@ private fun Takes(vm: AudioEngineViewModel, close: () -> Unit) {
         }
     }
     Text(
-        "每 3 分钟约 %.2f MB · 本机剩余约 %d 分钟"
-            .format(
-                bps * 180 / 1e6,
-                free / (bps + if (fmt.usesMuxer) min(rate, vm.currentRate) * 2 else 0) / 60,
-            )
+        stringResource(R.string.studio_space, bps * 180 / 1e6, free?.toString() ?: "—")
     )
     if (fmt.usesMuxer)
-        Text("录制时额外保留临时 PCM，正常封装后删除。剩余时长已计入临时空间。", style = MaterialTheme.typography.bodySmall)
-    Text("历史缓存 · 停止采集后可调整")
+        Text(stringResource(R.string.studio_backup), style = MaterialTheme.typography.bodySmall)
+    Text(stringResource(R.string.studio_history))
     Strip {
         listOf(0, 5, 10, 20, 30).forEach { s ->
-            Key(if (s == 0) "关" else "$s s", s == c.seconds, !running) {
+            Key(if (s == 0) stringResource(R.string.studio_off) else "$s s", s == c.seconds, !running) {
                 vm.configure(c.copy(seconds = s, lead = min(c.lead, s)))
             }
         }
     }
     if (c.seconds > 0)
-        Adjust("区间起步回溯 ${c.lead} 秒", c.lead.toFloat(), 0f..c.seconds.toFloat()) {
+        Adjust(stringResource(R.string.studio_lead, c.lead), c.lead.toFloat(), 0f..c.seconds.toFloat()) {
             vm.configure(c.copy(lead = it.roundToInt()))
         }
-    Text("普通录音不会补录。结束区间后仍保持采集与监听。")
+    Text(stringResource(R.string.studio_normal))
     if (rec) {
         Text("● REC  %.2f s".format(ms / 1000.0))
         Strip {
-            Key("打点 $n") { vm.mark() }
-            Key("结束区间") {
+            Key(stringResource(R.string.studio_mark,n)) { vm.mark() }
+            Key(stringResource(R.string.studio_end)) {
                 vm.stopRecording()
                 close()
             }
         }
     } else {
         Strip {
-            Key("开始区间", true, running) {
+            Key(if (saving) stringResource(R.string.studio_saving) else stringResource(R.string.studio_start), true, running && !test && !saving) {
                 vm.startRecording(ctx, c.lead)
                 close()
             }
             if (c.seconds > 0)
-                Key("回溯 ${c.seconds} 秒并录音", false, running) {
+                Key(stringResource(R.string.studio_preroll, c.seconds), false, running && !test && !saving) {
                     vm.startRecording(ctx, c.seconds)
                     close()
                 }
@@ -361,14 +397,15 @@ private fun Takes(vm: AudioEngineViewModel, close: () -> Unit) {
 @Composable
 private fun Profiles(vm: AudioEngineViewModel) {
     val lib = vm.library
-    var list by remember { mutableStateOf(lib.all.keys.toList()) }
+    var entries by remember { mutableStateOf(lib.all.toMap()) }
     var name by remember { mutableStateOf("") }
     var fav by remember {
         mutableStateOf(vm.routes.prefs.getStringSet("favorites", emptySet()).orEmpty())
     }
+    val suffix = stringResource(R.string.studio_copy_suffix)
     fun save(key: String, p: FilterPreset) {
         lib.edit().putString(key, p.copy(name = key).toJsonString(false)).apply()
-        list = lib.all.keys.toList()
+        entries = lib.all.toMap()
     }
     var slot by remember { mutableStateOf(vm.activeSlot) }
     fun select(s: String) {
@@ -393,60 +430,61 @@ private fun Profiles(vm: AudioEngineViewModel) {
                 .pointerInput(slot) {
                     detectTapGestures(
                         onPress = {
-                            val old = vm.exportPreset()
-                            try {
-                                kotlinx.coroutines.withTimeoutOrNull(300) { tryAwaitRelease() }
-                                    ?: run {
-                                        vm.comparison[other]?.let { vm.applyPreset(it) }
-                                        tryAwaitRelease()
-                                    }
-                            } finally {
-                                vm.applyPreset(old)
+                            val preview = vm.comparison[other] ?: return@detectTapGestures
+                            if (kotlinx.coroutines.withTimeoutOrNull(300) { tryAwaitRelease() } == null) {
+                                vm.startPreview(preview)
+                                try { tryAwaitRelease() } finally { vm.endPreview() }
                             }
                         }
                     )
                 }
                 .padding(9.dp)
         ) {
-            Text("按住对比")
+            Text(stringResource(R.string.studio_compare))
         }
     }
     Strip {
-        Key("撤销") { vm.undo(false) }
-        Key("重做") { vm.undo(true) }
+        Key(stringResource(R.string.studio_undo)) { vm.undo(false) }
+        Key(stringResource(R.string.studio_redo)) { vm.undo(true) }
     }
-    OutlinedTextField(name, { name = it.trimStart() }, label = { Text("预设名称") }, singleLine = true)
-    Key(if (name in list) "覆盖当前同名预设" else "保存当前参数", true, name.isNotBlank()) {
+    OutlinedTextField(name, { name = it.trimStart() }, label = { Text(stringResource(R.string.studio_name)) }, singleLine = true)
+    Key(if (name in entries) stringResource(R.string.studio_overwrite) else stringResource(R.string.studio_save), true, name.isNotBlank()) {
         save(name, vm.exportPreset(name))
     }
-    list.sortedWith(compareBy<String> { it !in fav }.thenBy { it }).forEach { k ->
-        val p =
-            remember(k, lib.getString(k, null)) {
-                FilterPreset.fromJsonString(lib.getString(k, "")!!)
-            }
+    entries.keys.sortedWith(compareBy<String> { it !in fav }.thenBy { it }).forEach { k ->
+        val p = remember(entries[k]) {
+            runCatching { FilterPreset.fromJsonString(entries[k] as String) }.getOrNull()
+        }
         Text(k, style = MaterialTheme.typography.titleMedium)
         Strip {
             Key(if (k in fav) "★" else "☆") {
                 fav = if (k in fav) fav - k else fav + k
                 vm.routes.prefs.edit().putStringSet("favorites", fav).apply()
             }
-            Key("应用") {
-                vm.applyPreset(p)
-                name = k
-            }
-            Key("复制") {
-                var copy = "$k 副本"
-                while (copy in list) copy += " 2"
-                save(copy, p)
-            }
-            Key("改为上方名称", false, name.isNotBlank() && name !in list) {
-                save(name, p)
+            if (p != null) {
+                Key(stringResource(R.string.studio_apply)) {
+                    vm.applyPreset(p)
+                    name = k
+                }
+                Key(stringResource(R.string.studio_copy)) {
+                    var copy = "$k $suffix"
+                    while (copy in entries) copy += " 2"
+                    save(copy, p)
+                }
+                Key(stringResource(R.string.studio_rename), false, name.isNotBlank() && name !in entries) {
+                    lib.edit().putString(name, p.copy(name=name).toJsonString(false)).remove(k).apply()
+                    if (k in fav) {
+                        fav = fav - k + name
+                        vm.routes.prefs.edit().putStringSet("favorites",fav).apply()
+                    }
+                    entries = lib.all.toMap()
+                }
+            } else Text(stringResource(R.string.studio_unreadable))
+            Key(stringResource(R.string.studio_delete)) {
+                fav = fav - k
+                vm.routes.prefs.edit().putStringSet("favorites",fav).apply()
                 lib.edit().remove(k).apply()
-                list = lib.all.keys.toList()
-            }
-            Key("删除") {
-                lib.edit().remove(k).apply()
-                list = lib.all.keys.toList()
+                entries = lib.all.toMap()
             }
         }
     }
@@ -481,7 +519,7 @@ private fun Response(vm: AudioEngineViewModel) {
             Color(0xff2bb59f),
             MaterialTheme.colorScheme.primary,
         )
-    Text("综合线性响应 · ±${limit.toInt()} dB", style = MaterialTheme.typography.titleMedium)
+    Text(stringResource(R.string.studio_total, limit.toInt()), style = MaterialTheme.typography.titleMedium)
     Text("%.1f Hz     %+.2f dB".format(freq(cursor), total(cursor)))
     Canvas(
         Modifier.fillMaxWidth()
@@ -513,11 +551,11 @@ private fun Response(vm: AudioEngineViewModel) {
             Offset(size.width * cursor, size.height),
         )
     }
-    Text("20 Hz  ·  长按拖动测量  ·  ${top.toInt()} Hz")
-    Option("计入总增益", gain) { gain = it }
-    Option("参考曲线 · 正向 / 反向 / EQ", refs) { refs = it }
+    Text(stringResource(R.string.studio_measure, top.toInt()))
+    Option(stringResource(R.string.studio_gain), gain) { gain = it }
+    Option(stringResource(R.string.studio_refs), refs) { refs = it }
     if (refs)
-        listOf("正向含全局高通", "反向", "EQ").forEachIndexed { i, label ->
+        listOf(stringResource(R.string.studio_forward), stringResource(R.string.studio_inverse), "EQ").forEachIndexed { i, label ->
             Text("$label   %+.2f dB".format(sections[i].db(freq(cursor), rate)), color = colors[i])
         }
 }
@@ -543,23 +581,23 @@ internal fun TakeDetails(vm: AudioEngineViewModel, clip: RecordedClip) {
                 }
             }
             android.widget.Toast.makeText(context,
-                if(result.isSuccess) "已导出录音" else "导出失败，请检查目标目录",
+                if(result.isSuccess) context.getString(R.string.studio_export_ok) else context.getString(R.string.studio_export_error),
                 android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    Key("导出音频副本") { export.launch(clip.fileName.replace('/', '_')) }
+    Key(stringResource(R.string.studio_export)) { export.launch(clip.fileName.replace('/', '_')) }
     val info =
         remember(clip.id) { runCatching { org.json.JSONObject(clip.details) }.getOrNull() }
             ?: return
-    val markers = info.optJSONArray("markers") ?: return
-    val events = info.optJSONArray("events") ?: return
+    val markers = info.optJSONArray("markers") ?: org.json.JSONArray()
+    val events = info.optJSONArray("events") ?: org.json.JSONArray()
     Text(
         info.optString("device") + " · " + info.optString("format"),
         style = MaterialTheme.typography.bodySmall,
     )
     val playing by vm.playingId.collectAsState()
     if (markers.length() > 0) {
-        Text("播放时可跳转到标记", style = MaterialTheme.typography.labelMedium)
+        Text(stringResource(R.string.studio_jump), style = MaterialTheme.typography.labelMedium)
         Strip {
             repeat(markers.length()) { i ->
                 val ms = markers.getLong(i)
@@ -572,14 +610,14 @@ internal fun TakeDetails(vm: AudioEngineViewModel, clip: RecordedClip) {
     if (events.length() > 0) {
         var index by remember { mutableIntStateOf(0) }
         val event = events.getJSONObject(index)
-        Text("参数快照 ${index+1}/${events.length()} · %.2fs".format(event.getLong("ms") / 1000.0))
+        Text(stringResource(R.string.studio_snapshot,index+1,events.length(),event.getLong("ms") / 1000.0))
         if (events.length() > 1)
             Slider(
                 index.toFloat(),
                 { index = it.roundToInt() },
                 valueRange = 0f..(events.length() - 1).toFloat(),
             )
-        Key("恢复该时刻参数") {
+        Key(stringResource(R.string.studio_restore)) {
             vm.applyPreset(FilterPreset.fromJsonString(event.getJSONObject("preset").toString()))
         }
     }

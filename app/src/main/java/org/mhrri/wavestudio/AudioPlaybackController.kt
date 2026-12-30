@@ -92,7 +92,16 @@ internal class Media3AudioPlaybackController(
             exoPlayer.playWhenReady = true
             exoPlayer.addListener(object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (player !== exoPlayer) return
+                    if (playbackState == Player.STATE_READY)
+                        _playbackDurationMs.value = exoPlayer.duration.coerceAtLeast(0L)
                     if (playbackState == Player.STATE_ENDED) stopPlayback()
+                }
+
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    if (player !== exoPlayer) return
+                    stopPlayback()
+                    reportError("播放失败：${error.errorCodeName}")
                 }
             })
             player = exoPlayer

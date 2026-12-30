@@ -355,7 +355,7 @@ private fun RecordingCard(
                         IconButton(onClick = { onPlayClick(recording) }, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 painter = rememberVectorPainter(if (isPlaying) StopIcon else PlayIcon),
-                                contentDescription = if (isPlaying) stringResource(R.string.action_stop) else stringResource(R.string.action_record),
+                                contentDescription = if (isPlaying) stringResource(R.string.action_stop) else stringResource(R.string.studio_play),
                             )
                         }
                         IconButton(onClick = onToggleExpanded, modifier = Modifier.size(34.dp)) {
@@ -385,7 +385,7 @@ private fun RecordingCard(
 
             if (expanded) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { onRenameClick(recording) }) { Text("详情 / "+stringResource(R.string.rename_title)) }
+                    TextButton(onClick = { onRenameClick(recording) }) { Text(stringResource(R.string.studio_details) + " " + stringResource(R.string.rename_title)) }
                     TextButton(onClick = { onDeleteClick(recording) }) { Text(stringResource(R.string.action_delete)) }
                 }
             }

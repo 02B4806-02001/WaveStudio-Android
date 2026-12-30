@@ -615,7 +615,7 @@ internal fun RenameRecordingDialog(
                 singleLine = true,
                 label = { Text(stringResource(R.string.file_name_label)) },
             )
-            OutlinedTextField(note,onNote,label={Text("备注")})
+            OutlinedTextField(note,onNote,label={Text(stringResource(R.string.studio_note))})
             TakeDetails(vm,target)
             }
         },

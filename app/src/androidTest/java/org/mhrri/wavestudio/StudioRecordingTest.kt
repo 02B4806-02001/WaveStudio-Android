@@ -27,6 +27,7 @@ class StudioRecordingTest {
             backup.writeBytes(ByteArray(44 + 48000))
             val info =
                 JSONObject()
+                    .put("format", "AAC 256k")
                     .put("path", File(app.filesDir, "$base.m4a").absolutePath)
                     .put("rate", 48000)
                     .put("date", System.currentTimeMillis())
@@ -39,6 +40,7 @@ class StudioRecordingTest {
                     }
                     .first { it.fileURL == backup.absolutePath }
             assertEquals(.5, clip.duration, .001)
+            assertTrue(JSONObject(clip.details).getString("format").startsWith("WAV"))
             val parser = MediaExtractor()
             try {
                 parser.setDataSource(clip.fileURL)
@@ -69,10 +71,18 @@ class StudioRecordingTest {
         try {
             vm.importAudioAsInput(app, Uri.fromFile(file))
             withTimeout(10000) { while (vm.frame.value.raw.isEmpty()) delay(50) }
-            delay(650)
+            val startGain = vm.filterGain.value
+            delay(300)
+            vm.updateFilterGain(if (startGain == 2f) 3f else 2f)
+            delay(350)
             vm.freeze()
             val first = vm.frame.value
             assertNotNull(first.offset)
+            vm.review(.2f)
+            vm.review(0f)
+            assertArrayEquals(first.raw, vm.frame.value.raw, 0f)
+            assertArrayEquals(first.output, vm.frame.value.output, 0f)
+            assertEquals(first.hz, vm.frame.value.hz)
             for (fmt in
                 listOf(
                     AudioEngineViewModel.RecordingFormat.WAV,
@@ -87,11 +97,21 @@ class StudioRecordingTest {
                 delay(350)
                 vm.stopRecording()
                 withTimeout(6000) { while (vm.recordings.value.none { it.id !in old }) delay(50) }
-                delay(400)
+                withTimeout(5000) { vm.saving.first { !it } }
                 val clip = vm.recordings.value.first { it.id !in old }
                 val info = JSONObject(clip.details)
                 assertEquals(fmt.extension, clip.fileExtension)
+                assertTrue("Expected a published URI, got ${clip.fileURL}", clip.fileURL.startsWith("content:"))
+                assertFalse(File(info.getString("path")).exists())
                 assertTrue(info.getLong("leadMs") > 100)
+                assertEquals(0L, info.getJSONArray("events").getJSONObject(0).getLong("ms"))
+                if (fmt == AudioEngineViewModel.RecordingFormat.WAV) {
+                    val events = info.getJSONArray("events")
+                    assertTrue(events.length() >= 2)
+                    assertEquals(startGain, events.getJSONObject(0).getJSONObject("preset")
+                        .getJSONObject("gain").getDouble("filterGain").toFloat())
+                    assertTrue(events.getJSONObject(1).getLong("ms") in 1..info.getLong("leadMs"))
+                }
                 assertTrue(info.getJSONArray("markers").getLong(0) > info.getLong("leadMs"))
                 val parser = MediaExtractor()
                 try {
@@ -103,6 +123,10 @@ class StudioRecordingTest {
                 } finally {
                     parser.release()
                 }
+                withContext(Dispatchers.Main) { vm.playRecording(app, clip) }
+                val duration = withTimeout(4000) { vm.playbackDurationMs.first { it > 0 } }
+                assertEquals(clip.duration, duration / 1000.0, .10)
+                withContext(Dispatchers.Main) { vm.stopPlayback() }
                 assertEquals(first.offset, vm.frame.value.offset)
                 vm.deleteRecording(clip.id)
                 vm.permanentlyDeleteRecording(clip.id)
@@ -114,6 +138,44 @@ class StudioRecordingTest {
             vm.stopEngine()
             vm.viewModelScope.cancel()
             file.delete()
+        }
+        Unit
+    }
+
+    @Test
+    fun invalidTreeKeepsPrivateCopyAndStopsMonitoring() = runBlocking {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val prefs = app.getSharedPreferences("oscope_settings", 0)
+        val old = prefs.getString("custom_recording_tree_uri", null)
+        val vm = withContext(Dispatchers.Main) { AudioEngineViewModel(app) }
+        val source = File.createTempFile("scope", ".wav", app.cacheDir)
+        val fmt = vm.recordingFormat.value
+        try {
+            prefs.edit().putString("custom_recording_tree_uri", "content://invalid/tree/missing").apply()
+            app.resources.openRawResource(R.raw.test_signal_w7).use { input ->
+                source.outputStream().use { input.copyTo(it) }
+            }
+            vm.importAudioAsInput(app, Uri.fromFile(source))
+            withTimeout(6000) { vm.frame.first { it.raw.isNotEmpty() } }
+            val existing = vm.recordings.value.map { it.id }
+            vm.setRecordingFormat(AudioEngineViewModel.RecordingFormat.WAV)
+            vm.startRecording(app)
+            delay(400)
+            vm.toggleMonitoring()
+            vm.stopImportedSignalInput()
+            assertFalse(vm.isMonitoring.value)
+            withTimeout(6000) { vm.saving.first { !it } }
+            val clip = vm.recordings.first { list -> list.any { it.id !in existing } }.first { it.id !in existing }
+            assertTrue(File(clip.fileURL).length() > 44)
+            assertTrue(vm.engineError.value.orEmpty().contains("保留"))
+            vm.deleteRecording(clip.id)
+            vm.permanentlyDeleteRecording(clip.id)
+        } finally {
+            prefs.edit().putString("custom_recording_tree_uri", old).apply()
+            vm.setRecordingFormat(fmt)
+            vm.stopImportedSignalInput()
+            vm.viewModelScope.cancel()
+            source.delete()
         }
         Unit
     }
