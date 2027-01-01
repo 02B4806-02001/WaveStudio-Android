@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="studio_history_position">历史位置</string>
+    <string name="studio_history_zero">返回暂停时刻</string>
+    <string name="studio_add_marker">添加标记，已有 %1$d 个标记</string>
+    <string name="studio_live_output_peaks">实时输出峰值</string>
+    <string name="studio_trace_frozen">输出波形已暂停</string>
+</resources>

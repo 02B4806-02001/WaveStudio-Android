@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -610,6 +612,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
         }
     }
 
+    val studio = remember(startupPrefs) { StudioUi(startupPrefs) }
     val frame by audioViewModel.frame.collectAsStateWithLifecycle()
     val options by audioViewModel.options.collectAsStateWithLifecycle()
     val outputScale by audioViewModel.outputScale.collectAsStateWithLifecycle()
@@ -844,6 +847,15 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                     )
                 }
 
+                IconButton(
+                    onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
+                    enabled = !isRecording && !isImportingAudio,
+                    modifier = topActionModifier
+                ) {
+                    Icon(Icons.Default.GraphicEq, stringResource(R.string.load_audio),
+                        tint = if (useImportedSignal) studioAccent else LocalContentColor.current)
+                }
+                StudioMenu(audioViewModel, studio)
                 Spacer(modifier = Modifier.weight(1f))
 
                 // 预设：图标入口 + 下拉四个选项 + 提示语（文案保持不变）
@@ -1241,7 +1253,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
 
                 Spacer(Modifier.width(8.dp))
 
-                if(options.meters) LevelStrip(frame.inputLevel,audioViewModel::clearPeaks)
+                DeviceCaption(audioViewModel, true) { studio.page = StudioPage.Devices }
                 // Height control
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -1262,6 +1274,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                 }
 
             }
+            LevelStrip(frame.inputLevel, true, frame.hz, options.meters, options.frequency, audioViewModel::clearPeaks)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1345,7 +1358,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
 
                 Spacer(Modifier.width(8.dp))
 
-                if(options.meters) LevelStrip(frame.outputLevel,audioViewModel::clearPeaks)
+                DeviceCaption(audioViewModel, false) { studio.page = StudioPage.Devices }
                 // Height control
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -1366,6 +1379,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                 }
 
             }
+            LevelStrip(frame.outputLevel, false, frame.hz, options.meters, options.frequency, audioViewModel::clearPeaks)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1437,36 +1451,13 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                 )
             }
 
-            StudioBar(audioViewModel,normalTriggerEnabled){normalTriggerEnabled=!normalTriggerEnabled}
-
-            // 竖屏波形手势浮层：已移除（改为显示在标题括号里）
-            // if (portraitOverlayVisible && portraitOverlayText.isNotBlank()) {
-            //     Box(
-            //         modifier = Modifier
-            //             .fillMaxWidth()
-            //             .padding(top = 4.dp),
-            //         contentAlignment = Alignment.Center
-            //     ) {
-            //         Box(
-            //             modifier = Modifier
-            //                 .clip(RoundedCornerShape(10.dp))
-            //                 .background(Color(0xAA000000))
-            //                 .padding(horizontal = 12.dp, vertical = 8.dp)
-            //         ) {
-            //             Text(
-            //                 text = portraitOverlayText,
-            //                 color = Color.White,
-            //                 style = MaterialTheme.typography.bodyMedium,
-            //                 textAlign = TextAlign.Center
-            //             )
-            //         }
-            //     }
-            // }
         }
 
-        HorizontalDivider()
-
+        StudioPanels(audioViewModel, studio)
         PortraitSettingsSection(
+            studio = studio,
+            trigger = normalTriggerEnabled,
+            toggleTrigger = { normalTriggerEnabled = !normalTriggerEnabled },
             modifier = Modifier.fillMaxSize(),
             settingsScroll = settingsScroll,
             eqGraphDragging = eqGraphDragging,

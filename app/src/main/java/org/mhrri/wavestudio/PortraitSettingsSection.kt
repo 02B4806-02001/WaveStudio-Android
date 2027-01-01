@@ -624,6 +624,9 @@ private fun FilterDisclosureSection(
 
 @Composable
 internal fun PortraitSettingsSection(
+    studio: StudioUi,
+    trigger: Boolean,
+    toggleTrigger: () -> Unit,
     modifier: Modifier = Modifier,
     settingsScroll: androidx.compose.foundation.ScrollState,
     eqGraphDragging: Boolean,
@@ -703,13 +706,6 @@ internal fun PortraitSettingsSection(
         }
     }
 
-    val importAudioLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri: android.net.Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        audioViewModel.importAudioAsInput(context, uri)
-    }
-
     fun shareRecording(clip: RecordedClip) {
         try {
                 if (clip.fileURL.startsWith("content://")) {
@@ -743,7 +739,6 @@ internal fun PortraitSettingsSection(
 
     val importedPlaybackPositionMs by audioViewModel.importedPlaybackPositionMs.collectAsStateWithLifecycle()
     val importedPlaybackDurationMs by audioViewModel.importedPlaybackDurationMs.collectAsStateWithLifecycle()
-    val saving by audioViewModel.saving.collectAsStateWithLifecycle()
     val importedSignalPaused by audioViewModel.importedSignalPaused.collectAsStateWithLifecycle()
 
     var showImportedAudioControllerDialog by rememberSaveable { mutableStateOf(false) }
@@ -757,6 +752,9 @@ internal fun PortraitSettingsSection(
         presetShareDialog = true
     }
 
+    StudioTransport(audioViewModel, studio, state, actions, showList = { showRecordList = true })
+    if (studio.compare) ComparisonRow(audioViewModel)
+    HorizontalDivider()
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -765,78 +763,6 @@ internal fun PortraitSettingsSection(
             .imePadding(),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            // Main start/stop action: always keep start/stop behavior here. The imported-audio
-            // controller is opened from the import button (see below) per user request.
-            val mainActionText = when {
-                state.useTestSignal || state.isRunning -> stringResource(R.string.action_stop)
-                else -> stringResource(R.string.action_start)
-            }
-            val mainActionColor = when {
-                state.useTestSignal || state.isRunning -> Color(0xFFC62828)
-                else -> Color(0xFF2E7D32)
-            }
-            Button(
-                onClick = { actions.onStartStopAction() },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = mainActionColor,
-                ),
-                shape = RoundedCornerShape(11.dp),
-                contentPadding = PaddingValues(vertical = 9.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(mainActionText, fontSize = 15.sp)
-            }
-
-            Button(
-                onClick = actions.onRecordAction,
-                enabled = !saving && (state.isRunning || state.useImportedSignal),
-                shape = RoundedCornerShape(11.dp),
-                contentPadding = PaddingValues(vertical = 9.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (saving) "…" else if (state.isRecording) stringResource(R.string.action_stop) else stringResource(R.string.action_record), fontSize = 15.sp)
-            }
-
-            Button(
-                onClick = actions.onMonitoringToggle,
-                enabled = state.isRunning || state.useImportedSignal,
-                shape = RoundedCornerShape(11.dp),
-                contentPadding = PaddingValues(vertical = 9.dp),
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (state.isMonitoring) stringResource(R.string.monitor_off) else stringResource(R.string.monitor_on), fontSize = 15.sp)
-            }
-
-            Button(
-                onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                ),
-                shape = RoundedCornerShape(11.dp),
-                contentPadding = PaddingValues(vertical = 9.dp),
-                modifier = Modifier.weight(1f),
-                enabled = !state.isImportingAudio,
-            ) {
-                Text(
-                    if (state.isImportingAudio) stringResource(R.string.importing) else stringResource(R.string.load_audio),
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            IconButton(
-                onClick = { showRecordList = true },
-                enabled = state.recordings.isNotEmpty(),
-                modifier = Modifier.align(Alignment.CenterVertically),
-            ) { Icon(painter = painterResource(id = R.drawable.ic_list), contentDescription = stringResource(R.string.list_title)) }
-        }
-
         if (state.engineError != null) {
             Text(
                 text = stringResource(R.string.error_prefix_with_message, state.engineError ?: ""),
@@ -857,6 +783,8 @@ internal fun PortraitSettingsSection(
                 onStop = { audioViewModel.stopImportedSignalInput() },
             )
         }
+
+        WaveformSection(audioViewModel, studio, trigger, toggleTrigger)
 
         FilterDisclosureSection(
             expanded = showLowPassControls,

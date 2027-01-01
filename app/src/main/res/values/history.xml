@@ -3,6 +3,14 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0202">
+        <item>精简竖屏操作栏，录音键直接显示时长，轻点即可打开录音与打点浮窗</item>
+        <item>导入音频移至顶部波形图标，更多菜单集中提供预设、录音设置、音频设备和综合频响入口</item>
+        <item>波形标题旁显示设备信息，电平、基频和周期读数分行显示</item>
+        <item>波形显示设置可折叠，集中调节触发、刷新率、时基和输入输出缩放</item>
+        <item>更新波形设置和历史回看的滑条样式，回看浮窗指向暂停键，轻点时间即可回到暂停时刻</item>
+        <item>录音期间停止采集前增加确认提示，减少误操作</item>
+    </string-array>
     <string-array name="about_changelog_v0201">
         <item>修复电平条遮挡读数、波形倍率显示不准和历史回看错位的问题</item>
         <item>修复同名预设覆盖后仍应用旧参数的问题，临时 A/B 对比不再影响撤销记录</item>

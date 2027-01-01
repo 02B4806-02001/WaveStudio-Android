@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="studio_history_position">History position</string>
+    <string name="studio_history_zero">Return to the paused frame</string>
+    <string name="studio_add_marker">Add marker, %1$d already placed</string>
+    <string name="studio_live_output_peaks">Live output peaks</string>
+    <string name="studio_trace_frozen">Output display paused</string>
+</resources>

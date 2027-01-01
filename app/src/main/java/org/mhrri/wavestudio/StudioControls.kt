@@ -7,6 +7,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -15,9 +26,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlin.math.*
 import kotlinx.coroutines.launch
 
@@ -33,125 +41,109 @@ private fun Strip(content: @Composable RowScope.() -> Unit) {
 
 @Composable
 private fun Key(label: String, on: Boolean = false, enabled: Boolean = true, click: () -> Unit) {
-    val color =
-        if (on) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant
-    Surface(onClick = click, enabled = enabled, shape = MaterialTheme.shapes.small, color = color) {
+    val color = if (on) studioAccent else studioFill
+    Surface(onClick = click, enabled = enabled, shape = RoundedCornerShape(10.dp), color = color) {
         Text(
             label,
-            Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+            Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
             style = MaterialTheme.typography.labelLarge,
-            color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.outline,
+            fontFamily = FontFamily.SansSerif,
+            color = if (on) Color.White else if (enabled) Color.Unspecified else MaterialTheme.colorScheme.outline,
         )
     }
 }
 
 @Composable
 private fun Option(label: String, value: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(value, change)
-    }
-}
-
-@Composable
-private fun Adjust(
-    name: String,
-    v: Float,
-    range: ClosedFloatingPointRange<Float>,
-    change: (Float) -> Unit,
-) {
-    Text(name, style = MaterialTheme.typography.labelLarge)
-    Slider(v, change, valueRange = range)
+    StudioGroup { FormSwitch(label, value, change = change) }
 }
 
 private fun db(x: Float) = if (x <= 0) "−∞" else "%.1f".format(20 * log10(x))
 
 @Composable
-internal fun LevelStrip(m: Meter, clear: () -> Unit) {
+internal fun LevelStrip(
+    m: Meter, input: Boolean = true, hz: Float? = null, meters: Boolean = true,
+    frequency: Boolean = true, clear: () -> Unit
+) {
+    if (!meters && !frequency) return
+    val fg = MaterialTheme.colorScheme.onSurfaceVariant
     val alert = MaterialTheme.colorScheme.error
-    val normal = MaterialTheme.colorScheme.primary
-    Column(
-        Modifier.width(90.dp).clickable(onClick = clear),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = clear).padding(bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Text(
-            db(m.peak) + " dBFS" + if (m.clips > 0) " !" else "",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (m.clips > 0) alert else normal,
-        )
-        Canvas(Modifier.fillMaxWidth().height(5.dp)) {
-            fun x(v: Float) = size.width * (1 + 20 * log10(max(v, .0001f)) / 60).coerceIn(0f, 1f)
-            drawRect(normal.copy(alpha = .12f))
-            drawRect(normal.copy(alpha = .4f), size = Size(x(m.peak), size.height))
-            drawRect(normal, size = Size(x(m.rms), size.height))
-            val marker = 1.5.dp.toPx().coerceAtMost(size.width)
-            drawRect(
-                if (m.hold >= 1) alert else normal,
-                topLeft = Offset((x(m.hold) - marker / 2).coerceIn(0f, size.width - marker), 0f),
-                size = Size(marker, size.height),
-            )
+        if (meters) {
+            val track = fg.copy(alpha = .12f)
+            Canvas(Modifier.weight(1f).height(4.dp).clip(CircleShape).testTag("level-track")) {
+                fun position(v: Float) = size.width * (1 + 20 * log10(max(v, .000001f)) / 72).coerceIn(0f, 1f)
+                drawRect(track)
+                val ramp = Brush.horizontalGradient(
+                    0f to Color(0xFF29CDB6), .62f to Color(0xFF34C759),
+                    .86f to Color(0xFFFFCC00), 1f to Color(0xFFFF3B30), endX = size.width
+                )
+                drawRect(ramp, size = Size(position(m.peak), size.height))
+                val w = min(1.dp.toPx(), size.width)
+                if (m.hold > 0) drawRect(if (m.hold >= 1) alert else fg,
+                    Offset((position(m.hold) - w/2).coerceIn(0f, size.width-w), 0f), Size(w, size.height))
+            }
+            val reading = if (m.peak > 0f) "R ${db(m.rms)}  P ${db(m.peak)}" else "R —  P —"
+            Readout(reading, Modifier.semantics { contentDescription = "RMS ${db(m.rms)} dBFS, Peak ${db(m.peak)} dBFS" })
+            if (m.clips > 0) Readout((if (input) "CLIP " else "OVER ") + m.clips, color = alert)
+        } else Spacer(Modifier.weight(1f))
+        if (frequency) {
+            val value = hz?.takeIf { it.isFinite() && it > 0f }
+            Readout(if (input) value?.let { "%.2f Hz".format(it) } ?: "— Hz"
+                else value?.let { "%.2f ms".format(1000 / it) } ?: "— ms")
         }
     }
 }
 
 @Composable
-internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () -> Unit) {
-    val context = LocalContext.current
-    val c by vm.options.collectAsState()
-    val f by vm.frame.collectAsState()
-    val running by vm.isRunning.collectAsState()
+private fun Readout(text: String, modifier: Modifier = Modifier,
+                    color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Text(text, modifier, color = color, style = MaterialTheme.typography.bodySmall.copy(
+        fontFeatureSettings = "tnum", letterSpacing = 0.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+internal fun DeviceCaption(vm: AudioEngineViewModel, input: Boolean, open: () -> Unit) {
+    val device by (if (input) vm.routes.input else vm.routes.output).collectAsState()
+    val imported by vm.useImportedSignal.collectAsState()
     val test by vm.useTestSignal.collectAsState()
-    val rec by vm.isRecording.collectAsState()
-    val count by vm.markerCount.collectAsState()
-    val ask by vm.routes.ask.collectAsState()
-    var page by remember { mutableIntStateOf(-1) }
-    var scrub by remember { mutableStateOf(false) }
-    val paused = f.offset != null
-    LaunchedEffect(paused) { if (!paused) scrub = false }
-    Strip {
-        Key(stringResource(R.string.studio_tools), page >= 0) { page = 0 }
-        if (rec) Key(stringResource(R.string.studio_mark, count), true) { vm.mark() }
-        Key(if (paused) stringResource(R.string.studio_resume) else stringResource(R.string.studio_pause), paused, running && !test && c.seconds > 0) {
-            vm.freeze()
-            scrub = !paused
-        }
-        if (paused) Key(stringResource(R.string.studio_review)) { scrub = true }
-        Key("TRG", trigger) { toggle() }
-        Key(if (c.timebase) stringResource(R.string.studio_cycles, c.cycles) else stringResource(R.string.studio_timebase), c.timebase) {
-            vm.configure(c.copy(timebase = !c.timebase))
-        }
-        if (c.frequency)
-            Text(
-                f.hz?.let { "%.2f Hz · %.2f ms".format(it, 1000 / it) } ?: "— Hz",
-                style = MaterialTheme.typography.labelMedium,
-            )
-        Key(stringResource(R.string.studio_segment)) { page = 2 }
-        Key(stringResource(R.string.studio_devices)) { page = 1 }
+    val display = when {
+        input && imported -> stringResource(R.string.studio_imported).substringAfter(" · ") + " · ${vm.currentRate/1000f}k"
+        input && test -> stringResource(R.string.test_mode_label)
+        else -> deviceLabel(device).replace(" Hz","Hz")
     }
-    if (scrub && paused)
-        androidx.compose.ui.window.Popup(
-            alignment = Alignment.TopCenter,
-            offset = androidx.compose.ui.unit.IntOffset(0, with(androidx.compose.ui.platform.LocalDensity.current){ (-110).dp.roundToPx() }),
-            onDismissRequest = { scrub = false },
-        ) {
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                tonalElevation = 8.dp,
-                shadowElevation = 6.dp,
-            ) {
-                Column(Modifier.width(280.dp).padding(14.dp)) {
-                    Adjust(
-                        "−%.3f s".format(f.offset),
-                        -(f.offset ?: 0f),
-                        -max(.001f, f.available)..0f,
-                    ) {
-                        vm.review(-it)
-                    }
-                }
+    Readout(display, Modifier.widthIn(max = 110.dp).clickable(onClick = open).padding(vertical = 6.dp))
+}
+
+@Composable
+internal fun RateMenu(vm: AudioEngineViewModel) {
+    val rate by vm.publishRateOption.collectAsState()
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.clickable { expanded = true }.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            StudioNumber("${rate.hz} Hz")
+            Icon(Icons.Default.UnfoldMore, null, Modifier.size(16.dp), tint = studioAccent)
+        }
+        DropdownMenu(expanded, { expanded = false }) {
+            AudioEngineViewModel.PublishRateOption.entries.forEach { r ->
+                DropdownMenuItem(text = { Text("${r.hz} Hz") }, trailingIcon = {
+                    if (rate == r) Icon(Icons.Default.Check, null)
+                }, onClick = { vm.setPublishRateOption(r); expanded = false })
             }
         }
-    if (ask)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun StudioPanels(vm: AudioEngineViewModel, ui: StudioUi) {
+    val context = LocalContext.current
+    val ask by vm.routes.ask.collectAsState()
+    if (ask) {
         AlertDialog(
             onDismissRequest = { vm.routes.ask.value = false },
             title = { Text(stringResource(R.string.studio_missing)) },
@@ -160,120 +152,70 @@ internal fun StudioBar(vm: AudioEngineViewModel, trigger: Boolean, toggle: () ->
                 TextButton({
                     vm.routes.ask.value = false
                     vm.startEngine(context, true)
-                }) {
-                    Text(stringResource(R.string.studio_local))
-                }
+                }) { Text(stringResource(R.string.studio_local)) }
             },
             dismissButton = {
                 TextButton({
                     vm.routes.ask.value = false
-                    page = 1
-                }) {
-                    Text(stringResource(R.string.studio_choose))
-                }
-            },
+                    ui.page = StudioPage.Devices
+                }) { Text(stringResource(R.string.studio_choose)) }
+            }
         )
-    if (page >= 0)
-        Dialog({ page = -1 }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(
-                Modifier.fillMaxWidth(.95f).fillMaxHeight(.82f),
-                shape = MaterialTheme.shapes.extraLarge,
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Strip {
-                        listOf(stringResource(R.string.studio_scope), stringResource(R.string.studio_devices), stringResource(R.string.studio_takes), stringResource(R.string.studio_profiles), stringResource(R.string.studio_response)).forEachIndexed { i, s ->
-                            Key(s, page == i) { page = i }
-                        }
+    }
+    val page = ui.page ?: return
+    val background = if (studioDark) Color(0xff101011) else Color(0xfff2f2f7)
+    val ink = if (studioDark) Color.White else Color(0xff171719)
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val colors = MaterialTheme.colorScheme.copy(
+        primary = studioAccent, onPrimary = Color.White, surface = studioGroup, onSurface = ink,
+        surfaceContainerHighest = studioFill, onSurfaceVariant = studioSecondary
+    )
+    MaterialTheme(colorScheme = colors, typography = Typography()) {
+        ModalBottomSheet(
+            onDismissRequest = { ui.page = null },
+            sheetState = sheet,
+            containerColor = background,
+            contentColor = ink,
+            scrimColor = Color.Black.copy(alpha = .28f),
+            dragHandle = null,
+            shape = RoundedCornerShape(topStart = 25.dp, topEnd = 25.dp)
+        ) {
+            val height = if (page == StudioPage.Scope) .84f else .78f
+            Column(Modifier.fillMaxWidth().heightIn(max =
+                androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * height)) {
+                Box(Modifier.fillMaxWidth().padding(top = 7.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(38.dp, 4.dp).background(ink.copy(alpha = .21f), CircleShape))
+                }
+                Box(Modifier.fillMaxWidth().heightIn(min = 49.dp).padding(horizontal = 12.dp)) {
+                    Text(stringResource(page.title),
+                        Modifier.align(Alignment.Center).padding(horizontal = 56.dp),
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                        fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { ui.page = null }, modifier = Modifier.align(Alignment.CenterEnd)) {
+                        Text(stringResource(R.string.studio_done), fontSize = 16.sp)
                     }
-                    key(page) {
-                        Column(
-                            Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            when (page) {
-                                0 -> {
-                                    val fps by vm.publishRateOption.collectAsState()
-                                    Text(stringResource(R.string.studio_fps, fps.hz))
-                                    Strip {
-                                        AudioEngineViewModel.PublishRateOption.entries.forEach { r
-                                            ->
-                                            Key(r.hz.toString(), fps == r) {
-                                                vm.setPublishRateOption(r)
-                                            }
-                                        }
-                                    }
-                                    Option(stringResource(R.string.studio_trigger), trigger) { toggle() }
-                                    Option(stringResource(R.string.studio_frequency), c.frequency) {
-                                        vm.configure(c.copy(frequency = it))
-                                    }
-                                    Option(stringResource(R.string.studio_span, f.span), c.timebase) {
-                                        vm.configure(c.copy(timebase = it))
-                                    }
-                                    if (c.timebase)
-                                        Adjust(stringResource(R.string.studio_target, c.cycles), c.cycles, .5f..3f) {
-                                            vm.configure(c.copy(cycles = round(it * 10) / 10))
-                                        }
-                                    Option(stringResource(R.string.studio_meters), c.meters) { vm.configure(c.copy(meters = it)) }
-                                    if (c.meters) {
-                                        listOf("IN" to f.inputLevel, "OUT" to f.outputLevel)
-                                            .forEach { (name, m) ->
-                                                Text(
-                                                    stringResource(R.string.studio_readout, name, db(m.rms), db(m.hold), m.clips),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                )
-                                            }
-                                        Key(stringResource(R.string.studio_clear)) { vm.clearPeaks() }
-                                    }
-                                    Option(stringResource(R.string.studio_auto_in), c.autoIn) { vm.configure(c.copy(autoIn = it)) }
-                                    Option(stringResource(R.string.studio_auto_out), c.autoOut) {
-                                        vm.configure(c.copy(autoOut = it))
-                                    }
-                                    if (c.autoIn || c.autoOut) {
-                                        Adjust(
-                                            stringResource(R.string.studio_height, (100*c.height).roundToInt()),
-                                            c.height,
-                                            0.3f..0.98f,
-                                        ) {
-                                            vm.configure(c.copy(height = it))
-                                        }
-                                        Adjust(stringResource(R.string.studio_speed, c.speed), c.speed, .05f..2f) {
-                                            vm.configure(c.copy(speed = it))
-                                        }
-                                        Adjust(stringResource(R.string.studio_floor, c.floor.toInt()), c.floor, -96f..-20f) {
-                                            vm.configure(c.copy(floor = it))
-                                        }
-                                        Adjust(stringResource(R.string.studio_ceiling, c.ceiling.toInt()), c.ceiling, 1f..100f) {
-                                            vm.configure(c.copy(ceiling = it))
-                                        }
-                                    }
-                                    CaptureDiagnosticsLine(audioViewModel = vm)
-                                }
-                                1 -> Devices(vm)
-                                2 -> Takes(vm) { page = -1 }
-                                3 -> Profiles(vm)
-                                4 -> Response(vm)
-                            }
-                        }
+                }
+                Column(
+                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (page) {
+                        StudioPage.Scope -> ScopeOptionsForm(vm)
+                        StudioPage.Devices -> Devices(vm)
+                        StudioPage.Takes -> Takes(vm, ui)
+                        StudioPage.Profiles -> Profiles(vm)
+                        StudioPage.Response -> Response(vm)
                     }
-                    TextButton({ page = -1 }, Modifier.align(Alignment.End)) { Text(stringResource(R.string.studio_done)) }
                 }
             }
         }
+    }
 }
 
 @Composable
-private fun Devices(vm: AudioEngineViewModel) {
-    val r = vm.routes
-    val input by r.input.collectAsState()
-    val imported by vm.useImportedSignal.collectAsState()
-    var revision by remember { mutableIntStateOf(0) }
-    DisposableEffect(r) {
-        val subscription = r.watchDevices { revision++ }
-        onDispose { subscription() }
-    }
-    val output by r.output.collectAsState()
-    val context = LocalContext.current
-    fun label(value: String): String {
+private fun deviceLabel(value: String): String {
+        val context = LocalContext.current
         // Translate the label only. Saved device identifiers must survive language changes.
         val prefix = value.substringBefore(" · ")
         val id = when (prefix) {
@@ -289,48 +231,100 @@ private fun Devices(vm: AudioEngineViewModel) {
         }
         return context.getString(id) + value.removePrefix(prefix)
     }
+
+@Composable
+private fun Devices(vm: AudioEngineViewModel) {
+    val r = vm.routes
+    val input by r.input.collectAsState()
+    val imported by vm.useImportedSignal.collectAsState()
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(r) {
+        val subscription = r.watchDevices { revision++ }
+        onDispose { subscription() }
+    }
+    val output by r.output.collectAsState()
     val monitoring by vm.isMonitoring.collectAsState()
-    Text(if(imported) stringResource(R.string.studio_imported) else stringResource(R.string.studio_input, label(input)))
-    Text(stringResource(R.string.studio_output) + " " + if (monitoring) label(output) else stringResource(R.string.studio_off_monitor))
-    Text(stringResource(R.string.studio_next), style = MaterialTheme.typography.bodySmall)
+    GroupTitle(stringResource(R.string.studio_route_status))
+    StudioGroup {
+        val source = if (imported) stringResource(R.string.studio_imported)
+            else stringResource(R.string.studio_input, deviceLabel(input))
+        val sink = if (monitoring) deviceLabel(output) else stringResource(R.string.studio_off_monitor)
+        Text(source, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        StudioSeparator()
+        Text(stringResource(R.string.studio_output) + " " + sink,
+            Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+    Text(stringResource(R.string.studio_next), Modifier.padding(horizontal = 12.dp),
+        style = MaterialTheme.typography.bodySmall, color = studioSecondary)
     for (mic in listOf(true, false)) {
         var selected by remember(mic) { mutableStateOf(r.preferred(mic)) }
-        Text(if (mic) stringResource(R.string.studio_in) else stringResource(R.string.studio_out), style = MaterialTheme.typography.titleMedium)
+        GroupTitle(stringResource(if (mic) R.string.studio_in else R.string.studio_out))
         val devices = remember(mic,revision) { r.devices(mic).map(r::key).distinct() }
-        if(selected.isNotEmpty() && selected !in devices) Text(stringResource(R.string.studio_disconnected, label(selected)))
-        (listOf("") + devices).forEach { name ->
-            Key((if (name == selected) "✓ " else "") + label(name).ifEmpty { stringResource(R.string.studio_auto) }, name == selected) {
-                selected = name
-                r.prefs.edit().putString(if (mic) "in" else "out", name).apply()
+        StudioGroup {
+            (listOf("") + devices).forEachIndexed { index, name ->
+                if (index != 0) StudioSeparator()
+                ChoiceLine(deviceLabel(name).ifEmpty { stringResource(R.string.studio_auto) }, name == selected) {
+                    selected = name
+                    r.prefs.edit().putString(if (mic) "in" else "out", name).apply()
+                }
             }
+            if (selected.isNotEmpty() && selected !in devices)
+                Text(stringResource(R.string.studio_disconnected, deviceLabel(selected)),
+                    Modifier.padding(bottom = 10.dp), color = MaterialTheme.colorScheme.error)
         }
     }
     var lock by remember { mutableStateOf(r.prefs.getBoolean("lock", true)) }
-    Option(stringResource(R.string.studio_lock), lock) {
-        lock = it
-        r.prefs.edit().putBoolean("lock", it).apply()
-    }
-    Text(stringResource(R.string.studio_policy))
     var missing by remember { mutableIntStateOf(r.prefs.getInt("missing", 2)) }
-    listOf(stringResource(R.string.studio_block), stringResource(R.string.studio_local_warn), stringResource(R.string.studio_ask), stringResource(R.string.studio_local_silent)).forEachIndexed { i, s ->
-        Key((if (i == missing) "✓ " else "") + s, i == missing) {
-            missing = i
-            r.prefs.edit().putInt("missing", i).apply()
+    GroupTitle(stringResource(R.string.studio_protection))
+    StudioGroup {
+        FormSwitch(stringResource(R.string.studio_lock), lock) {
+            lock = it
+            r.prefs.edit().putBoolean("lock", it).apply()
+        }
+        StudioSeparator()
+        val choices = listOf(R.string.studio_block, R.string.studio_local_warn,
+            R.string.studio_ask, R.string.studio_local_silent)
+        var open by remember { mutableStateOf(false) }
+        Box {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { open = true },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.studio_policy), Modifier.weight(1f), fontSize = 15.sp)
+                Text(stringResource(choices[missing]), Modifier.widthIn(max = 150.dp),
+                    color = studioSecondary, fontSize = 14.sp)
+                Icon(Icons.Default.UnfoldMore, null, Modifier.size(18.dp), tint = studioSecondary)
+            }
+            DropdownMenu(open, { open = false }) {
+                choices.forEachIndexed { i, res ->
+                    DropdownMenuItem(text = { Text(stringResource(res)) },
+                        trailingIcon = { if(i == missing) Icon(Icons.Default.Check, null) },
+                        onClick = {
+                            missing = i
+                            r.prefs.edit().putInt("missing", i).apply()
+                            open = false
+                        })
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun Takes(vm: AudioEngineViewModel, close: () -> Unit) {
+private fun ChoiceLine(title: String, checked: Boolean, choose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 45.dp).semantics { selected = checked }
+        .clickable(onClick = choose), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontSize = 16.sp)
+        if (checked) Icon(Icons.Default.Check, null, Modifier.size(21.dp), tint = studioAccent)
+    }
+}
+
+@Composable
+private fun Takes(vm: AudioEngineViewModel, ui: StudioUi) {
     val ctx = LocalContext.current
     val rec by vm.isRecording.collectAsState()
     val running by vm.isRunning.collectAsState()
     val c by vm.options.collectAsState()
     val fmt by vm.recordingFormat.collectAsState()
     val rate by vm.recordingSampleRate.collectAsState()
-    val n by vm.markerCount.collectAsState()
-    val ms by vm.recordingDurationMs.collectAsState()
-    val test by vm.useTestSignal.collectAsState()
     val saving by vm.saving.collectAsState()
     val free by produceState<Long?>(null, fmt, rate, running) {
         while (true) {
@@ -347,55 +341,102 @@ private fun Takes(vm: AudioEngineViewModel, close: () -> Unit) {
             AudioEngineViewModel.RecordingFormat.AAC256 -> 32000
             else -> 16000
         }
-    Strip {
-        AudioEngineViewModel.RecordingFormat.entries.forEach { v ->
-            Key(v.label, v == fmt, !rec) { vm.setRecordingFormat(v) }
-        }
-    }
-    Text(
-        stringResource(R.string.studio_space, bps * 180 / 1e6, free?.toString() ?: "—")
-    )
-    if (fmt.usesMuxer)
-        Text(stringResource(R.string.studio_backup), style = MaterialTheme.typography.bodySmall)
-    Text(stringResource(R.string.studio_history))
-    Strip {
-        listOf(0, 5, 10, 20, 30).forEach { s ->
-            Key(if (s == 0) stringResource(R.string.studio_off) else "$s s", s == c.seconds, !running) {
-                vm.configure(c.copy(seconds = s, lead = min(c.lead, s)))
+    GroupTitle(stringResource(R.string.studio_format))
+    StudioGroup {
+        AudioEngineViewModel.RecordingFormat.entries.forEachIndexed { i, v ->
+            if (i != 0) StudioSeparator()
+            val label = if (v.usesMuxer) v.label else "WAV 16-bit PCM"
+            Row(Modifier.fillMaxWidth().heightIn(min = 43.dp)
+                .clickable(enabled = !rec && !saving) { vm.setRecordingFormat(v) },
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(label, Modifier.weight(1f))
+                if (v == fmt) Icon(Icons.Default.Check, null, Modifier.size(20.dp), tint = studioAccent)
             }
         }
     }
-    if (c.seconds > 0)
-        Adjust(stringResource(R.string.studio_lead, c.lead), c.lead.toFloat(), 0f..c.seconds.toFloat()) {
-            vm.configure(c.copy(lead = it.roundToInt()))
-        }
-    Text(stringResource(R.string.studio_normal))
-    if (rec) {
-        Text("● REC  %.2f s".format(ms / 1000.0))
-        Strip {
-            Key(stringResource(R.string.studio_mark,n)) { vm.mark() }
-            Key(stringResource(R.string.studio_end)) {
-                vm.stopRecording()
-                close()
-            }
-        }
-    } else {
-        Strip {
-            Key(if (saving) stringResource(R.string.studio_saving) else stringResource(R.string.studio_start), true, running && !test && !saving) {
-                vm.startRecording(ctx, c.lead)
-                close()
-            }
-            if (c.seconds > 0)
-                Key(stringResource(R.string.studio_preroll, c.seconds), false, running && !test && !saving) {
-                    vm.startRecording(ctx, c.seconds)
-                    close()
+    Text(stringResource(R.string.studio_space, bps * 180 / 1e6, free?.toString() ?: "—"),
+        Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = studioSecondary)
+    if (fmt.usesMuxer) Text(stringResource(R.string.studio_backup),
+        Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = studioSecondary)
+    GroupTitle(stringResource(R.string.studio_history))
+    StudioGroup {
+        val times = listOf(0, 5, 10, 20, 30)
+        Row(Modifier.fillMaxWidth().padding(vertical = 10.dp)
+            .background(studioFill, RoundedCornerShape(9.dp)).padding(3.dp)) {
+            times.forEach { seconds ->
+                val current = c.seconds == seconds
+                Box(Modifier.weight(1f).height(31.dp)
+                    .background(if (current) studioGroup else Color.Transparent, RoundedCornerShape(7.dp))
+                    .semantics { selected = current }
+                    .clickable(enabled = !running && !saving) {
+                        vm.configure(c.copy(seconds = seconds, lead = min(c.lead, seconds)))
+                    }, contentAlignment = Alignment.Center) {
+                    Text(if (seconds == 0) stringResource(R.string.studio_off) else "$seconds s",
+                        fontSize = 13.sp, color = if (current) MaterialTheme.colorScheme.onSurface else studioSecondary)
                 }
+            }
+        }
+        StudioSeparator()
+        FormSwitch(stringResource(R.string.studio_interval_mode), ui.interval, !rec && !saving) {
+            ui.useIntervals(it)
+        }
+        if (ui.interval && c.seconds > 0) {
+            StudioSeparator()
+            SettingSlider(stringResource(R.string.studio_interval_lead), "${c.lead} s",
+                c.lead.toFloat(), 0f..c.seconds.toFloat()) {
+                vm.configure(c.copy(lead = it.roundToInt()))
+            }
+        }
+    }
+    Text(stringResource(R.string.studio_record_hint), Modifier.padding(horizontal = 12.dp),
+        style = MaterialTheme.typography.bodySmall, color = studioSecondary)
+}
+
+@Composable
+internal fun ComparisonRow(vm: AudioEngineViewModel) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        var slot by remember { mutableStateOf(vm.activeSlot) }
+        fun select(s: String) {
+            if (slot == s) return
+            val now = vm.exportPreset()
+            vm.comparison[slot] = now
+            vm.applyPreset(vm.comparison[s] ?: now)
+            slot = s
+            vm.activeSlot = s
+        }
+        Strip {
+            for (s in listOf("A", "B")) {
+                Key(s, s == slot) { select(s) }
+            }
+            val other = if (slot == "A") "B" else "A"
+            Key("$slot → $other") { vm.comparison[other] = vm.exportPreset() }
+            Box(
+                Modifier.background(
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        MaterialTheme.shapes.small,
+                    )
+                    .pointerInput(slot) {
+                        detectTapGestures(
+                            onPress = {
+                                val preview = vm.comparison[other] ?: return@detectTapGestures
+                                run {
+                                    vm.startPreview(preview)
+                                    try { tryAwaitRelease() } finally { vm.endPreview() }
+                                }
+                            }
+                        )
+                    }
+                    .padding(9.dp)
+            ) {
+                Text(stringResource(R.string.studio_compare))
+            }
         }
     }
 }
 
 @Composable
 private fun Profiles(vm: AudioEngineViewModel) {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val lib = vm.library
     var entries by remember { mutableStateOf(lib.all.toMap()) }
     var name by remember { mutableStateOf("") }
@@ -407,48 +448,9 @@ private fun Profiles(vm: AudioEngineViewModel) {
         lib.edit().putString(key, p.copy(name = key).toJsonString(false)).apply()
         entries = lib.all.toMap()
     }
-    var slot by remember { mutableStateOf(vm.activeSlot) }
-    fun select(s: String) {
-        if (slot == s) return
-        val now = vm.exportPreset()
-        vm.comparison[slot] = now
-        vm.applyPreset(vm.comparison[s] ?: now)
-        slot = s
-        vm.activeSlot = s
-    }
-    Strip {
-        for (s in listOf("A", "B")) {
-            Key(s, s == slot) { select(s) }
-        }
-        val other = if (slot == "A") "B" else "A"
-        Key("$slot → $other") { vm.comparison[other] = vm.exportPreset() }
-        Box(
-            Modifier.background(
-                    MaterialTheme.colorScheme.secondaryContainer,
-                    MaterialTheme.shapes.small,
-                )
-                .pointerInput(slot) {
-                    detectTapGestures(
-                        onPress = {
-                            val preview = vm.comparison[other] ?: return@detectTapGestures
-                            if (kotlinx.coroutines.withTimeoutOrNull(300) { tryAwaitRelease() } == null) {
-                                vm.startPreview(preview)
-                                try { tryAwaitRelease() } finally { vm.endPreview() }
-                            }
-                        }
-                    )
-                }
-                .padding(9.dp)
-        ) {
-            Text(stringResource(R.string.studio_compare))
-        }
-    }
-    Strip {
-        Key(stringResource(R.string.studio_undo)) { vm.undo(false) }
-        Key(stringResource(R.string.studio_redo)) { vm.undo(true) }
-    }
     OutlinedTextField(name, { name = it.trimStart() }, label = { Text(stringResource(R.string.studio_name)) }, singleLine = true)
     Key(if (name in entries) stringResource(R.string.studio_overwrite) else stringResource(R.string.studio_save), true, name.isNotBlank()) {
+        focus.clearFocus()
         save(name, vm.exportPreset(name))
     }
     entries.keys.sortedWith(compareBy<String> { it !in fav }.thenBy { it }).forEach { k ->

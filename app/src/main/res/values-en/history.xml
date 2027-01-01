@@ -3,6 +3,14 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">Key updates in version %1$s:</string>
 
+    <string-array name="about_changelog_v0202">
+        <item>Simplified the portrait controls. The Record button shows elapsed time and opens a popover for recording and markers</item>
+        <item>Use the waveform icon at the top to import audio. The More menu provides access to presets, recording settings, audio devices, and frequency response</item>
+        <item>Device names now appear beside waveform titles, with separate rows for levels, frequency, and period readings</item>
+        <item>Adjust triggering, refresh rate, timebase, and input and output zoom in the collapsible waveform display section</item>
+        <item>Redesigned the waveform and history sliders. The history popover points to Pause. Tap the time offset to return to the paused frame</item>
+        <item>Added a confirmation before stopping capture during a recording</item>
+    </string-array>
     <string-array name="about_changelog_v0201">
         <item>Fixed overlapping level readings, incorrect waveform scale labels, and misaligned waveform history</item>
         <item>Overwritten presets now apply the latest settings. Temporary A/B comparisons no longer affect undo history</item>
