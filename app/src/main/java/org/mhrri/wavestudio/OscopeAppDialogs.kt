@@ -730,6 +730,7 @@ internal fun AboutDialog(
     val websiteRedirectMsg = stringResource(R.string.about_website_redirect_confirm, aboutWebsiteUrl)
 
     val aboutSections = listOf(
+        "0.20.3" to R.array.about_changelog_v0203,
         "0.20.2" to R.array.about_changelog_v0202,
         "0.20.1" to R.array.about_changelog_v0201,
         "0.20.0" to R.array.about_changelog_v0200,

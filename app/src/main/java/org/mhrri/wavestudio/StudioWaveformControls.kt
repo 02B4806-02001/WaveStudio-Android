@@ -65,9 +65,34 @@ internal fun WaveformSection(vm: AudioEngineViewModel, ui: StudioUi, trigger: Bo
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                            val label = stringResource(if (options.timebase) R.string.studio_periods else R.string.studio_window)
-                            StudioLabel(label, Modifier.weight(1f))
-                            StudioNumber(if (options.timebase) "%.1f ×".format(options.cycles) else "%.1f ms".format(manual))
+                            if (options.timebase) {
+                                StudioLabel(stringResource(R.string.studio_periods), Modifier.weight(1f))
+                                StudioNumber("%.1f ×".format(options.cycles))
+                            } else {
+                                val value = "%.1f".format(java.util.Locale.US, manual).removeSuffix(".0")
+                                ClickToEditNumberText(
+                                    text = stringResource(R.string.time_window_value_ms, value),
+                                    initialText = value,
+                                    title = stringResource(R.string.time_window_set_title),
+                                    unit = "ms",
+                                    parseAndClamp = { text ->
+                                        text.trim().replace(',', '.').toFloatOrNull()
+                                            ?.takeIf { it.isFinite() }?.coerceIn(5f, 120f)
+                                    },
+                                    onValue = vm::updateTimeSlider,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.SansSerif),
+                                    modifier = Modifier.weight(1f).testTag("window-value"),
+                                    trailingIcon = {
+                                        InfoIconButton(stringResource(R.string.time_window_info_title),
+                                            stringResource(R.string.time_window_info_message))
+                                    }
+                                )
+                                ResetIconButton(
+                                    onClick = { vm.updateTimeSlider(20f) },
+                                    modifier = Modifier.size(32.dp).testTag("window-reset"),
+                                    contentDescriptionRes = R.string.studio_reset_window
+                                )
+                            }
                             StudioToggle(stringResource(R.string.studio_timebase), options.timebase) {
                                 vm.configure(options.copy(timebase = !options.timebase))
                             }

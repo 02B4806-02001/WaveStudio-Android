@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -133,7 +131,6 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
     val resources = context.resources
     val startupNoteText = stringResource(R.string.startup_note_text)
     val shareTitleGeneric = stringResource(R.string.share_title_generic)
-    val shareTitleRecording = stringResource(R.string.share_title_recording)
     // Pre-read some strings that may be used inside try/catch blocks to avoid
     // calling @Composable APIs from inside try/catch (not allowed).
     val settingsChooseDirSuccessMessage = stringResource(R.string.settings_choose_dir_success_message)
@@ -472,58 +469,9 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
     }
     var normalTriggerEnabled by rememberSaveable { mutableStateOf(normalTriggerEnabledInitial) }
 
-    // ===== Recording settings UI state =====
-    val recordingFormat by audioViewModel.recordingFormat.collectAsStateWithLifecycle()
     val recordingSampleRate by audioViewModel.recordingSampleRate.collectAsStateWithLifecycle()
-    val publishRateOption by audioViewModel.publishRateOption.collectAsStateWithLifecycle()
-
-    fun shareRecording(clip: RecordedClip) {
-        try {
-            if (clip.fileURL.startsWith("content://")) {
-                val uri = Uri.parse(clip.fileURL)
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = clip.mimeType
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(Intent.createChooser(intent, shareTitleRecording))
-            } else {
-                val file = File(clip.fileURL)
-                if (!file.exists()) return
-
-                val uri: Uri = FileProvider.getUriForFile(
-                    context,
-                    context.packageName + ".fileprovider",
-                    file
-                )
-
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = clip.mimeType
-                    putExtra(Intent.EXTRA_STREAM, uri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                context.startActivity(Intent.createChooser(intent, shareTitleRecording))
-            }
-        } catch (_: Throwable) {
-            // ignore
-        }
-    }
-
     val recordingSampleRateOptions = remember {
         listOf(16000, 22050, 32000, 44100, 48000)
-    }
-    fun prevPublishRateOption(current: AudioEngineViewModel.PublishRateOption): AudioEngineViewModel.PublishRateOption {
-        val options = AudioEngineViewModel.PublishRateOption.entries
-        val idx = options.indexOf(current)
-        if (idx <= 0) return options.first()
-        return options[idx - 1]
-    }
-    fun nextPublishRateOption(current: AudioEngineViewModel.PublishRateOption): AudioEngineViewModel.PublishRateOption {
-        val options = AudioEngineViewModel.PublishRateOption.entries
-        val idx = options.indexOf(current)
-        if (idx < 0) return options.first()
-        if (idx >= options.lastIndex) return options.last()
-        return options[idx + 1]
     }
 
     // 收集ViewModel状态
@@ -847,18 +795,10 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                     )
                 }
 
-                IconButton(
-                    onClick = { importAudioLauncher.launch(arrayOf("audio/*")) },
-                    enabled = !isRecording && !isImportingAudio,
-                    modifier = topActionModifier
-                ) {
-                    Icon(Icons.Default.GraphicEq, stringResource(R.string.load_audio),
-                        tint = if (useImportedSignal) studioAccent else LocalContentColor.current)
-                }
                 StudioMenu(audioViewModel, studio)
                 Spacer(modifier = Modifier.weight(1f))
 
-                // 预设：图标入口 + 下拉四个选项 + 提示语（文案保持不变）
+                // 本地预设库与 JSON 文件操作共用原保存入口。
                 Box {
                     OutlinedIconButton(
                         onClick = { presetMenuExpanded = true },
@@ -877,6 +817,14 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                         expanded = presetMenuExpanded,
                         onDismissRequest = { presetMenuExpanded = false }
                     ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.studio_profiles)) },
+                            onClick = {
+                                presetMenuExpanded = false
+                                studio.page = StudioPage.Profiles
+                            }
+                        )
+                        HorizontalDivider()
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_import)) },
                             onClick = {
@@ -954,15 +902,13 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
 
                     if (settingsPanelVisible) {
                         val settingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                        var recordingFormatExpanded by remember { mutableStateOf(false) }
+
                         var recordingSampleRateExpanded by remember { mutableStateOf(false) }
                         val hasCustomStorage = remember(startupPrefs) {
                             val path = startupPrefs.getString("custom_recording_path", "") ?: ""
                             val tree = startupPrefs.getString("custom_recording_tree_uri", "") ?: ""
                             path.isNotBlank() || tree.isNotBlank()
                         }
-                        val publishRateOptions = AudioEngineViewModel.PublishRateOption.entries
-                        val publishRateIdx = publishRateOptions.indexOf(publishRateOption).coerceAtLeast(0)
 
                         ModalBottomSheet(
                             onDismissRequest = { settingsPanelVisible = false },
@@ -1000,11 +946,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                                 }
 
                                 SettingsPanelSectionTitle(stringResource(R.string.settings_section_capture_display))
-                                SettingsToggleCard(
-                                    title = stringResource(R.string.trigger_label),
-                                    checked = normalTriggerEnabled,
-                                    onCheckedChange = { normalTriggerEnabled = it },
-                                )
+
                                 SettingsToggleCard(
                                     title = stringResource(R.string.eq_graph_dragging_label),
                                     checked = eqDraggable,
@@ -1022,48 +964,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                                 )
 
                                 SettingsPanelSectionTitle(stringResource(R.string.settings_section_recording))
-                                ExposedDropdownMenuBox(
-                                    expanded = recordingFormatExpanded,
-                                    onExpandedChange = { expanded ->
-                                        if (!isRecording) recordingFormatExpanded = expanded
-                                    },
-                                ) {
-                                    TextField(
-                                        value = recordingFormat.label,
-                                        onValueChange = {},
-                                        readOnly = true,
-                                        enabled = !isRecording,
-                                        label = { Text(stringResource(R.string.recording_format_label)) },
-                                        trailingIcon = {
-                                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = recordingFormatExpanded)
-                                        },
-                                        colors = TextFieldDefaults.colors(
-                                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                            focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                            unfocusedIndicatorColor = Color.Transparent,
-                                            focusedIndicatorColor = Color.Transparent,
-                                            disabledIndicatorColor = Color.Transparent,
-                                        ),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled = !isRecording)
-                                            .fillMaxWidth(),
-                                    )
-                                    ExposedDropdownMenu(
-                                        expanded = recordingFormatExpanded,
-                                        onDismissRequest = { recordingFormatExpanded = false },
-                                    ) {
-                                        AudioEngineViewModel.RecordingFormat.entries.forEach { format ->
-                                            DropdownMenuItem(
-                                                text = { Text(format.label) },
-                                                onClick = {
-                                                    audioViewModel.setRecordingFormat(format)
-                                                    recordingFormatExpanded = false
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
+
                                 ExposedDropdownMenuBox(
                                     expanded = recordingSampleRateExpanded,
                                     onExpandedChange = { expanded ->
@@ -1106,48 +1007,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                                         }
                                     }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.waveform_refresh_rate_label),
-                                            style = MaterialTheme.typography.bodyLarge,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(0.dp),
-                                        ) {
-                                            IconButton(
-                                                enabled = publishRateIdx > 0,
-                                                onClick = {
-                                                    audioViewModel.setPublishRateOption(prevPublishRateOption(publishRateOption))
-                                                },
-                                                modifier = Modifier.size(40.dp),
-                                            ) { Text("−") }
-                                            Text(
-                                                text = "${publishRateOption.hz}Hz",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                textAlign = TextAlign.Center,
-                                                modifier = Modifier.width(56.dp),
-                                            )
-                                            IconButton(
-                                                enabled = publishRateIdx < publishRateOptions.lastIndex,
-                                                onClick = {
-                                                    audioViewModel.setPublishRateOption(nextPublishRateOption(publishRateOption))
-                                                },
-                                                modifier = Modifier.size(40.dp),
-                                            ) { Text("+") }
-                                        }
-                                    }
-                                }
+
                                 OutlinedButton(
                                     onClick = {
                                         settingsPanelVisible = false
@@ -1494,7 +1354,6 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                 highPassInverseStageCutoffs = highPassInverseStageCutoffs,
                 highPassInverseOrder = highPassInverseOrder,
                 inverseGainLimitDb = inverseGainLimitDb,
-                windowMs = shownWindow,
                 filterGain = filterGain,
                 eqEnabled = eqEnabled,
                 eqGainLimitDb = eqGainLimitDb,
@@ -1525,7 +1384,7 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                         else permissionsState.launchMultiplePermissionRequest()
                     }
                 },
-                onRecordAction = {
+                onRecordAction = { leadSeconds ->
                     if (isRecording) {
                         audioViewModel.stopRecording()
                     } else {
@@ -1535,10 +1394,11 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                         if (!useImportedSignal && !recordAudioGranted) {
                             permissionsState.launchMultiplePermissionRequest()
                         } else {
-                            audioViewModel.startRecording(context)
+                            audioViewModel.startRecording(context, leadSeconds)
                         }
                     }
                 },
+                onImportAudio = { importAudioLauncher.launch(arrayOf("audio/*")) },
                 onMonitoringToggle = { audioViewModel.toggleMonitoring() },
                 onToggleLowPass = { audioViewModel.toggleLowPass(it) },
                 onToggleHighPass = { audioViewModel.toggleHighPass(it) },
@@ -1564,7 +1424,6 @@ private fun StudioScreen(modifier:Modifier,audioViewModel:AudioEngineViewModel){
                     audioViewModel.updateInverseGainLimitDb(it)
                 },
                 onUpdateFilterGain = { audioViewModel.updateFilterGain(it) },
-                onUpdateTimeSlider = { audioViewModel.updateTimeSlider(it) },
                 onSetEqEnabled = { audioViewModel.setEqEnabled(it) },
                 onUpdateEqGainLimitDb = { audioViewModel.updateEqGainLimitDb(it) },
                 onResetEq = { audioViewModel.resetEq() },

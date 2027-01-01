@@ -116,5 +116,10 @@
     <string name="studio_format">Recording format</string>
     <string name="studio_interval_mode">Manual segments</string>
     <string name="studio_interval_lead">Segment pre-roll</string>
-    <string name="studio_record_hint">Tap Record for controls. Choose pre-roll for a normal recording or use the configured duration for each segment.</string>
+    <string name="studio_record_hint">Tap Record to start or stop. Hold for pre-roll or markers. Segment mode uses the selected pre-roll duration.</string>
+    <string name="studio_record_controls">Open recording controls</string>
+    <string name="studio_stop_recording">Stop recording</string>
+    <string name="studio_pause_waveform">Pause waveform</string>
+    <string name="studio_resume_waveform">Resume waveform</string>
+    <string name="studio_reset_window">Reset time window</string>
 </resources>

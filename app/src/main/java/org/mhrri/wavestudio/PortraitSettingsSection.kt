@@ -1,51 +1,32 @@
 package org.mhrri.wavestudio
 
 // Intent/Uri are referenced via fully-qualified names to avoid import ambiguity in some environments.
-import android.util.Log
 import android.widget.Toast
 import android.view.Gravity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.foundation.background
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,34 +36,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
 import java.io.File
-import java.io.InputStream
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
@@ -102,72 +62,6 @@ private fun showCenterToast(context: android.content.Context, msg: String) {
         t.show()
     } catch (_: Throwable) {
     }
-}
-
-private fun exportCurrentPresetToCache(context: android.content.Context, audioViewModel: AudioEngineViewModel, nameNoExt: String): File? {
-    return try {
-        val safeBase = nameNoExt.trim().ifEmpty { "oscope_preset" }
-            .replace(Regex("[^a-zA-Z0-9_\u4e00-\u9fa5-]+"), "_")
-            .take(64)
-            .ifEmpty { "oscope_preset" }
-
-        val preset = audioViewModel.exportPreset()
-        val json = preset.toJsonString(pretty = true)
-
-        val dir = File(context.externalCacheDir, "presets").apply { mkdirs() }
-        val file = File(dir, "$safeBase.json")
-        file.writeText(json, Charsets.UTF_8)
-        file
-    } catch (_: Throwable) {
-        null
-    }
-}
-
-private fun shareAnyFile(context: android.content.Context, file: File, mime: String) {
-    try {
-        if (!file.exists()) return
-        val uri: android.net.Uri = androidx.core.content.FileProvider.getUriForFile(
-            context,
-            context.packageName + ".fileprovider",
-            file,
-        )
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(android.content.Intent.EXTRA_STREAM, uri)
-            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(android.content.Intent.createChooser(intent, context.getString(R.string.share_title_generic)))
-    } catch (_: Throwable) {
-    }
-}
-
-private fun nextRecordingFormat(current: AudioEngineViewModel.RecordingFormat): AudioEngineViewModel.RecordingFormat {
-    return if (current == AudioEngineViewModel.RecordingFormat.WAV) {
-        AudioEngineViewModel.RecordingFormat.M4A_AAC
-    } else {
-        AudioEngineViewModel.RecordingFormat.WAV
-    }
-}
-
-private fun nextRecordingSampleRate(current: Int, options: List<Int>): Int {
-    val idx = options.indexOf(current)
-    if (idx < 0) return options.first()
-    return options[(idx + 1) % options.size]
-}
-
-private fun prevPublishRateOption(current: AudioEngineViewModel.PublishRateOption): AudioEngineViewModel.PublishRateOption {
-    val options = AudioEngineViewModel.PublishRateOption.entries
-    val idx = options.indexOf(current)
-    if (idx <= 0) return options.first()
-    return options[idx - 1]
-}
-
-private fun nextPublishRateOption(current: AudioEngineViewModel.PublishRateOption): AudioEngineViewModel.PublishRateOption {
-    val options = AudioEngineViewModel.PublishRateOption.entries
-    val idx = options.indexOf(current)
-    if (idx < 0) return options.first()
-    if (idx >= options.lastIndex) return options.last()
-    return options[idx + 1]
 }
 
 private fun cutoffStepLowPass(hz: Float): Float {
@@ -637,11 +531,6 @@ internal fun PortraitSettingsSection(
 ) {
     val context = LocalContext.current
     val resources = context.resources
-    val coroutineScope = rememberCoroutineScope()
-
-    var presetShareDialog by rememberSaveable { mutableStateOf(false) }
-    var presetShareName by rememberSaveable { mutableStateOf("oscope_preset") }
-    var presetResetConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     var showRecordList by rememberSaveable { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
@@ -679,33 +568,6 @@ internal fun PortraitSettingsSection(
         audioViewModel.updateHighPassSlider(snapHighPassHz(sliderToHz(hpFreq01, 20f, 10000f)))
     }
 
-    val importPresetLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri: android.net.Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        Log.i("WaveStudio", "Import preset file: $uri")
-        try {
-            context.contentResolver.openInputStream(uri).use { inS: InputStream? ->
-                val text = inS?.bufferedReader(Charsets.UTF_8)?.readText()
-                if (text.isNullOrBlank()) {
-                    showCenterToast(context, resources.getString(R.string.preset_import_failed_empty))
-                } else {
-                    val preset = FilterPreset.fromJsonString(text)
-                    audioViewModel.applyPreset(preset)
-                    val presetName = preset.name?.takeIf { it.isNotBlank() }
-                    Log.i("WaveStudio", "Import preset file success: ${presetName ?: "unnamed"}")
-                    showCenterToast(
-                        context,
-                        if (presetName != null) resources.getString(R.string.preset_import_success_named, presetName)
-                        else resources.getString(R.string.preset_import_success),
-                    )
-                }
-            }
-        } catch (t: Throwable) {
-            showCenterToast(context, resources.getString(R.string.preset_import_failed_with_message, t.message ?: ""))
-        }
-    }
-
     fun shareRecording(clip: RecordedClip) {
         try {
                 if (clip.fileURL.startsWith("content://")) {
@@ -735,22 +597,9 @@ internal fun PortraitSettingsSection(
         }
     }
 
-    val recordingSampleRateOptions = remember { listOf(16000, 22050, 32000, 44100, 48000) }
-
     val importedPlaybackPositionMs by audioViewModel.importedPlaybackPositionMs.collectAsStateWithLifecycle()
     val importedPlaybackDurationMs by audioViewModel.importedPlaybackDurationMs.collectAsStateWithLifecycle()
     val importedSignalPaused by audioViewModel.importedSignalPaused.collectAsStateWithLifecycle()
-
-    var showImportedAudioControllerDialog by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(state.useImportedSignal) {
-        if (!state.useImportedSignal) showImportedAudioControllerDialog = false
-    }
-
-    fun openPresetShareDialog() {
-        presetShareName = "oscope_preset"
-        presetShareDialog = true
-    }
 
     StudioTransport(audioViewModel, studio, state, actions, showList = { showRecordList = true })
     if (studio.compare) ComparisonRow(audioViewModel)
@@ -1137,79 +986,6 @@ internal fun PortraitSettingsSection(
             )
         }
 
-        run {
-            val displayWindowMs = rememberDisplayLowPass(state.windowMs, resetKey = "windowMs", alpha = 0.44f, snapThreshold = 0.05f)
-            val winText = if (displayWindowMs < 10f) String.format(Locale.US, "%.1f", displayWindowMs) else String.format(Locale.US, "%.0f", displayWindowMs)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                ClickToEditNumberText(
-                    text = stringResource(R.string.time_window_value_ms, winText),
-                    initialText = winText,
-                    title = stringResource(R.string.time_window_set_title),
-                    unit = "ms",
-                    parseAndClamp = { s -> s.trim().replace(",", ".").toFloatOrNull()?.coerceIn(5f, 120f) },
-                    onValue = actions.onUpdateTimeSlider,
-                    style = MaterialTheme.typography.bodyLarge,
-                contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.weight(1f),
-                    trailingIcon = {
-                        InfoIconButton(
-                            stringResource(R.string.time_window_info_title),
-                            stringResource(R.string.time_window_info_message),
-                        )
-                    },
-                )
-                ResetIconButton(
-                    onClick = { actions.onUpdateTimeSlider(20f) },
-                )
-            }
-
-            val p01 = hzToSlider(state.windowMs, 5f, 120f)
-            OscopeSlider(
-                value = p01,
-                onValueChange = { p -> actions.onUpdateTimeSlider(sliderToHz(p, 5f, 120f)) },
-                valueRange = 0f..1f,
-                steps = 180,
-                accentColor = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        if (presetShareDialog) {
-            PresetShareDialog(
-                visible = true,
-                presetShareName = presetShareName,
-                onPresetShareNameChange = { presetShareName = it },
-                onDismiss = { presetShareDialog = false },
-                onShare = {
-                    Log.i("WaveStudio", "Share preset file: $presetShareName")
-                    val file = exportCurrentPresetToCache(context, audioViewModel, presetShareName)
-                    if (file != null) {
-                        showCenterToast(context, resources.getString(R.string.preset_share_success_named, file.name))
-                        shareAnyFile(context, file, "application/json")
-                    } else {
-                        showCenterToast(context, resources.getString(R.string.preset_share_failed))
-                    }
-                    presetShareDialog = false
-                },
-            )
-        }
-
-        if (presetResetConfirmDialog) {
-            PresetResetConfirmDialog(
-                visible = true,
-                onDismiss = { presetResetConfirmDialog = false },
-                onConfirm = {
-                    Log.i("WaveStudio", "Reset preset to defaults")
-                    audioViewModel.resetFilterPresetToDefault()
-                    showCenterToast(context, resources.getString(R.string.preset_restore_default_done))
-                    presetResetConfirmDialog = false
-                },
-            )
-        }
 
         RecordingsListDialog(
             visible = showRecordList,

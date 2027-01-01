@@ -116,5 +116,10 @@
     <string name="studio_format">录音格式</string>
     <string name="studio_interval_mode">手动区间录音</string>
     <string name="studio_interval_lead">起步补录</string>
-    <string name="studio_record_hint">轻点录音键打开控制面板。普通录音可选回溯，区间模式按起步补录时长录制。</string>
+    <string name="studio_record_hint">轻点录音键开始或结束录音，长按可回溯或打点。区间模式按设定时长补录起步片段。</string>
+    <string name="studio_record_controls">打开录音面板</string>
+    <string name="studio_stop_recording">结束录音</string>
+    <string name="studio_pause_waveform">暂停波形</string>
+    <string name="studio_resume_waveform">继续波形</string>
+    <string name="studio_reset_window">重置时间窗口</string>
 </resources>

@@ -1,20 +1,25 @@
 package org.mhrri.wavestudio
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -30,7 +35,7 @@ internal enum class StudioPage(val title: Int, val icon: ImageVector) {
     Devices(R.string.studio_devices, Icons.Default.SpeakerGroup),
     Takes(R.string.studio_takes, Icons.Default.Mic),
     Profiles(R.string.studio_profiles, Icons.Default.LibraryMusic),
-    Response(R.string.studio_response, Icons.Default.ShowChart),
+    Response(R.string.studio_response, Icons.AutoMirrored.Filled.ShowChart),
 }
 
 @Stable
@@ -71,15 +76,15 @@ internal fun StudioMenu(vm: AudioEngineViewModel, ui: StudioUi) {
                     onClick = { open = false; action() }
                 )
             }
-            for (page in listOf(StudioPage.Profiles, StudioPage.Takes, StudioPage.Devices, StudioPage.Response)) {
+            for (page in listOf(StudioPage.Takes, StudioPage.Devices, StudioPage.Response)) {
                 item(page.title, page.icon) { ui.page = page }
             }
             StudioSeparator()
             item(R.string.studio_show_compare, if (ui.compare) Icons.Default.Check else Icons.Default.Compare) {
                 ui.showComparison(!ui.compare)
             }
-            item(R.string.studio_undo, Icons.Default.Undo) { vm.undo(false) }
-            item(R.string.studio_redo, Icons.Default.Redo) { vm.undo(true) }
+            item(R.string.studio_undo, Icons.AutoMirrored.Filled.Undo) { vm.undo(false) }
+            item(R.string.studio_redo, Icons.AutoMirrored.Filled.Redo) { vm.undo(true) }
             if (vm.frame.value.offset != null) {
                 item(R.string.studio_review, Icons.Default.History) { ui.history = true }
             }
@@ -91,26 +96,37 @@ internal fun StudioMenu(vm: AudioEngineViewModel, ui: StudioUi) {
 private fun Control(
     label: String,
     modifier: Modifier,
-    active: Boolean = false,
-    danger: Boolean = false,
+    color: Color = MaterialTheme.colorScheme.primary,
     enabled: Boolean = true,
+    longClick: (() -> Unit)? = null,
+    longClickLabel: String? = null,
+    stopIndicator: Boolean = false,
     onClick: () -> Unit
 ) {
-    val accent = if (danger) Color(0xffef403a) else Color(0xff087ff6)
-    val ink = if (active && enabled) Color.White else MaterialTheme.colorScheme.onSurface
+    val shape = RoundedCornerShape(11.dp)
+    val ink = when {
+        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = .38f)
+        color == MaterialTheme.colorScheme.primary -> MaterialTheme.colorScheme.onPrimary
+        else -> Color.White
+    }
     Surface(
-        onClick = onClick, enabled = enabled, modifier = modifier.height(40.dp),
-        shape = RoundedCornerShape(9.dp),
-        color = if (active && enabled) accent else studioFill,
+        modifier = modifier.height(42.dp).clip(shape).combinedClickable(
+            enabled = enabled, role = Role.Button, onClick = onClick,
+            onLongClick = longClick, onLongClickLabel = longClickLabel
+        ),
+        shape = shape,
+        color = if (enabled) color else studioFill,
         border = BorderStroke(.7.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .07f))
     ) {
-        Box(Modifier.padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.padding(horizontal = 3.dp), horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically) {
+            if (stopIndicator) Icon(Icons.Default.Stop, null, Modifier.size(14.dp), tint = ink)
             BasicText(
                 text = label, maxLines = 1, softWrap = false,
-                style = TextStyle(color = ink.copy(alpha = if (enabled) 1f else .37f),
+                style = TextStyle(color = ink,
                     fontFamily = FontFamily.SansSerif, fontFeatureSettings = "tnum",
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium),
-                autoSize = TextAutoSize.StepBased(10.sp, 16.sp, .5.sp)
+                    fontWeight = FontWeight.Medium),
+                autoSize = TextAutoSize.StepBased(10.sp, 15.sp, .5.sp)
             )
         }
     }
@@ -124,7 +140,6 @@ internal fun StudioTransport(
     actions: PortraitSettingsActions,
     showList: () -> Unit
 ) {
-    val ctx = LocalContext.current
     val saving by vm.saving.collectAsStateWithLifecycle()
     val settings by vm.options.collectAsStateWithLifecycle()
     val frame by vm.frame.collectAsStateWithLifecycle()
@@ -141,22 +156,14 @@ internal fun StudioTransport(
     }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically
     ) {
         Control(stringResource(if (capturing) R.string.action_stop else R.string.action_start),
-            Modifier.weight(1f).testTag("capture-action"), active = true, danger = capturing, enabled = !saving) {
+            Modifier.weight(1f).testTag("capture-action"),
+            color = if (capturing) Color(0xffc62828) else Color(0xff2e7d32), enabled = !saving) {
             if (recording) confirmStop = true else actions.onStartStopAction()
         }
-        Box(Modifier.weight(1f)) {
-            Control(stringResource(if (paused) R.string.studio_resume else R.string.studio_pause),
-                Modifier.fillMaxWidth().testTag("scope-pause"),
-                enabled = running && !state.useTestSignal && settings.seconds > 0) {
-                vm.freeze()
-                ui.history = vm.frame.value.offset != null
-            }
-            if (paused && ui.history) HistoryPopover(vm, frame) { ui.history = false }
-        }
-        Box(Modifier.weight(if (recording) 1.27f else 1.08f)) {
+        Box(Modifier.weight(1.12f)) {
             val label = when {
                 saving -> "…"
                 recording -> {
@@ -166,25 +173,46 @@ internal fun StudioTransport(
                 ui.interval -> stringResource(R.string.studio_segment)
                 else -> stringResource(R.string.action_record)
             }
-            Control(label, Modifier.fillMaxWidth().testTag("studio-record"),
-                active = recording, enabled = canRecord || recording) {
-                ui.recordingPanel = true
+            val stopLabel = stringResource(if (ui.interval) R.string.studio_end else R.string.studio_stop_recording)
+            Control(label, Modifier.fillMaxWidth().testTag("studio-record").semantics {
+                if (recording) contentDescription = stopLabel
+            }, color = if (recording) Color(0xffc62828) else MaterialTheme.colorScheme.primary,
+                enabled = canRecord || recording, stopIndicator = recording,
+                longClick = { ui.recordingPanel = true },
+                longClickLabel = stringResource(R.string.studio_record_controls)) {
+                actions.onRecordAction(if (!recording && ui.interval) settings.lead else 0)
             }
             if (ui.recordingPanel) RecordingPopover(
                 vm, ui.interval,
-                start = { lead ->
-                    if (lead == 0) actions.onRecordAction() else vm.startRecording(ctx, lead)
-                },
+                start = actions.onRecordAction,
                 stop = vm::stopRecording, close = { ui.recordingPanel = false }
             )
         }
-        Control(stringResource(if (state.isMonitoring) R.string.studio_monitor_off else R.string.monitor_on),
-            Modifier.weight(1.12f), active = state.isMonitoring, enabled = running && !state.useTestSignal) {
+        Control(stringResource(if (state.isMonitoring) R.string.monitor_off else R.string.monitor_on),
+            Modifier.weight(1.06f), enabled = running && !state.useTestSignal) {
             actions.onMonitoringToggle()
         }
-        Spacer(Modifier.width(1.dp))
-        Control(stringResource(R.string.list_title), Modifier.weight(.89f),
-            enabled = state.recordings.isNotEmpty(), onClick = showList)
+        Control(stringResource(if (state.isImportingAudio) R.string.importing else R.string.load_audio),
+            Modifier.weight(1.15f).testTag("import-audio"),
+            enabled = !recording && !state.isImportingAudio, onClick = actions.onImportAudio)
+        Box {
+            IconButton(
+                onClick = {
+                    vm.freeze()
+                    ui.history = vm.frame.value.offset != null
+                },
+                modifier = Modifier.size(38.dp).testTag("scope-pause"),
+                enabled = running && !state.useTestSignal && settings.seconds > 0
+            ) {
+                Icon(if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    stringResource(if (paused) R.string.studio_resume_waveform else R.string.studio_pause_waveform))
+            }
+            if (paused && ui.history) HistoryPopover(vm, frame) { ui.history = false }
+        }
+        IconButton(onClick = showList, modifier = Modifier.size(38.dp),
+            enabled = state.recordings.isNotEmpty()) {
+            Icon(painterResource(R.drawable.ic_list), stringResource(R.string.list_title))
+        }
     }
     if (confirmStop && recording) {
         AlertDialog(

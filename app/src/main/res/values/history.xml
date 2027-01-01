@@ -3,6 +3,12 @@
     <!-- About changelog -->
     <string name="about_changelog_version_title">%1$s 版本主要更新内容：</string>
 
+    <string-array name="about_changelog_v0203">
+        <item>恢复竖屏操作栏的开始、录音、监听和导入音频顺序，暂停波形改用列表旁的图标</item>
+        <item>轻点录音键直接开始或结束录音，长按打开回溯和打点面板</item>
+        <item>触发、刷新率和时间窗口统一放在波形显示设置中，轻点时间窗口可输入数值，也可一键重置为 20 ms</item>
+        <item>通过顶部保存按钮管理本地预设和 JSON 文件，录音格式统一在更多控制中的录音设置里选择</item>
+    </string-array>
     <string-array name="about_changelog_v0202">
         <item>精简竖屏操作栏，录音键直接显示时长，轻点即可打开录音与打点浮窗</item>
         <item>导入音频移至顶部波形图标，更多菜单集中提供预设、录音设置、音频设备和综合频响入口</item>

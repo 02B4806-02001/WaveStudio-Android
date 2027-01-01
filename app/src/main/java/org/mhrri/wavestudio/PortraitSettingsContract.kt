@@ -31,7 +31,6 @@ internal data class PortraitSettingsState(
     val highPassInverseStageCutoffs: List<Float>,
     val highPassInverseOrder: Int,
     val inverseGainLimitDb: Float,
-    val windowMs: Float,
     val filterGain: Float,
     val eqEnabled: Boolean,
     val eqGainLimitDb: Float,
@@ -45,7 +44,8 @@ internal data class PortraitSettingsState(
 
 internal data class PortraitSettingsActions(
     val onStartStopAction: () -> Unit,
-    val onRecordAction: () -> Unit,
+    val onRecordAction: (leadSeconds: Int) -> Unit,
+    val onImportAudio: () -> Unit,
     val onMonitoringToggle: () -> Unit,
     val onToggleLowPass: (Boolean) -> Unit,
     val onToggleHighPass: (Boolean) -> Unit,
@@ -61,7 +61,6 @@ internal data class PortraitSettingsActions(
     val onSetHighPassInverseCutoff: (Int, Float) -> Unit,
     val onUpdateInverseGainLimitDb: (Float) -> Unit,
     val onUpdateFilterGain: (Float) -> Unit,
-    val onUpdateTimeSlider: (Float) -> Unit,
     val onSetEqEnabled: (Boolean) -> Unit,
     val onUpdateEqGainLimitDb: (Float) -> Unit,
     val onResetEq: () -> Unit,

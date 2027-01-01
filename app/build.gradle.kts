@@ -11,8 +11,8 @@ android {
         applicationId = "org.mhrri.wavestudio"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.20.2"
+        versionCode = 6
+        versionName = "0.20.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

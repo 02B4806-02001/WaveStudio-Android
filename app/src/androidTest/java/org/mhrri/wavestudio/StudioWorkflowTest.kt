@@ -50,8 +50,8 @@ class StudioWorkflowTest {
 
     private fun openTool(id: Int) {
         ui.onNodeWithContentDescription(app.getString(R.string.studio_tools)).performClick()
-        // The recording settings menu item and transport button share the same label.
-        ui.onNode(hasText(app.getString(id)) and !hasTestTag("studio-record")).performClick()
+        ui.onNodeWithText(app.getString(R.string.studio_profiles)).assertDoesNotExist()
+        ui.onNodeWithText(app.getString(id)).performClick()
     }
 
     private fun closeTool() {
@@ -61,7 +61,9 @@ class StudioWorkflowTest {
 
     @Test fun overwriteAppliesLatestVersionWithoutClosingDialog() {
         showPortrait()
-        openTool(R.string.studio_profiles)
+        ui.onNodeWithContentDescription(app.getString(R.string.preset_menu_title)).performClick()
+        ui.onNodeWithText(app.getString(R.string.action_import)).assertIsDisplayed()
+        ui.onNodeWithText(app.getString(R.string.studio_profiles)).performClick()
         ui.onNode(hasSetTextAction()).performTextInput("regression")
         ui.runOnIdle { vm.updateFilterGain(2f) }
         ui.onNodeWithText(vm.getApplication<Application>().getString(R.string.studio_save)).performClick()
@@ -82,8 +84,12 @@ class StudioWorkflowTest {
         ui.onNodeWithText(warning, substring = true).assertIsDisplayed()
         ui.onNodeWithTag("studio-record").assertIsDisplayed()
         ui.onNodeWithText(app.getString(R.string.action_start)).assertIsDisplayed()
-        val load = app.getString(R.string.load_audio)
-        ui.onNode(hasText(load) or hasContentDescription(load)).assertIsDisplayed()
+        val row = listOf(
+            ui.onNodeWithTag("capture-action"), ui.onNodeWithTag("studio-record"),
+            ui.onNodeWithText(app.getString(R.string.monitor_on)), ui.onNodeWithTag("import-audio"),
+            ui.onNodeWithTag("scope-pause"), ui.onNodeWithContentDescription(app.getString(R.string.list_title))
+        ).map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        assertTrue(row.zipWithNext().all { (a, b) -> a.center.x < b.center.x && a.top < b.bottom && b.top < a.bottom })
     }
 
     @Test fun resetClearsBothDisplayScales() {
@@ -118,20 +124,37 @@ class StudioWorkflowTest {
 
     @Test fun openAllToolPagesAndChangeTimebase() {
         val initial = vm.options.value
-        ui.runOnIdle { vm.configure(initial.copy(timebase = false)) }
+        ui.runOnIdle {
+            vm.configure(initial.copy(timebase = false))
+            vm.updateTimeSlider(25f)
+        }
         showPortrait()
         ui.onNodeWithTag("scope-options").assertDoesNotExist()
+        ui.onNodeWithContentDescription(app.getString(R.string.settings_quick_title)).performClick()
+        ui.onNodeWithText(app.getString(R.string.sample_rate_label)).assertExists()
+        for (id in listOf(R.string.trigger_label, R.string.recording_format_label, R.string.waveform_refresh_rate_label)) {
+            ui.onNodeWithText(app.getString(id)).assertDoesNotExist()
+        }
+        ui.onNodeWithText(app.getString(R.string.settings_done)).performClick()
         openTool(R.string.studio_devices)
         ui.onNodeWithText(app.getString(R.string.studio_in)).assertIsDisplayed()
         closeTool()
         openTool(R.string.studio_takes)
         ui.onNodeWithText(app.getString(R.string.studio_history)).assertIsDisplayed()
+        ui.onNodeWithText("WAV 16-bit PCM").assertIsDisplayed()
         closeTool()
         openTool(R.string.studio_response)
         ui.onNodeWithText(app.getString(R.string.studio_gain)).assertIsDisplayed()
         closeTool()
         ui.onNodeWithTag("scope-disclosure").performScrollTo().performClick()
         ui.onNodeWithText("Trigger").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText(app.getString(R.string.time_window_value_ms, "25"))
+            .performScrollTo().performClick()
+        ui.onNode(hasSetTextAction()).performTextReplacement("27.5")
+        ui.onNodeWithText(app.getString(R.string.common_confirm)).performClick()
+        ui.runOnIdle { assertEquals(27.5f, vm.windowMs.value) }
+        ui.onNodeWithTag("window-reset").performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(20f, vm.windowMs.value) }
         ui.onNodeWithText(app.getString(R.string.studio_timebase)).performScrollTo().performClick()
         ui.runOnIdle {
             assertTrue(vm.options.value.timebase)
@@ -209,13 +232,33 @@ class StudioWorkflowTest {
             pause.performClick()
             ui.waitUntil(3_000) { vm.frame.value.offset == null }
             assertTrue(vm.importedSignalPaused.value)
-            ui.onNodeWithTag("studio-record").assertIsEnabled().performClick()
+            val record = ui.onNodeWithTag("studio-record").assertIsEnabled()
+            record.performTouchInput { longClick() }
             ui.onNodeWithTag("recording-popover").assertIsDisplayed()
             ui.onNodeWithTag("recording-action").assertIsEnabled()
             assertFalse(vm.isRecording.value)
             tapOutsidePopover()
             ui.onNodeWithTag("recording-popover").assertDoesNotExist()
+            val previousIds = vm.recordings.value.map { it.id }.toSet()
+            record.performClick()
+            ui.runOnIdle { assertTrue(vm.isRecording.value) }
+            ui.onNodeWithTag("recording-popover").assertDoesNotExist()
+            ui.onNodeWithTag("import-audio").assertIsNotEnabled()
+            vm.toggleImportedSignalPause()
+            runBlocking { withTimeout(5000) { vm.recordingDurationMs.first { it >= 300 } } }
+            vm.toggleImportedSignalPause()
+            record.performTouchInput { longClick() }
+            ui.onNodeWithTag("recording-mark").performClick()
+            ui.runOnIdle { assertEquals(1, vm.markerCount.value) }
+            tapOutsidePopover()
+            record.performClick()
+            ui.waitUntil(6000) { !vm.isRecording.value && !vm.saving.value }
+            ui.onNodeWithTag("import-audio").assertIsEnabled()
             assertTrue(vm.isRunning.value)
+            val clip = vm.recordings.value.single { it.id !in previousIds }
+            assertTrue(clip.duration >= .3)
+            vm.deleteRecording(clip.id)
+            vm.permanentlyDeleteRecording(clip.id)
         } finally {
             vm.stopImportedSignalInput()
             ui.runOnIdle {
